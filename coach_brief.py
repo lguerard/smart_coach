@@ -349,8 +349,15 @@ def weekly_brief(payload: dict) -> dict:
         brief["plateau"] = True
     elif plateau.get("recent_move"):
         brief["recent_move"] = plateau["recent_move"]
-    if (weekly.get("recalibration") or {}).get("flagged"):
-        brief["recalibration"] = weekly["recalibration"]
+    recal = weekly.get("recalibration") or {}
+    if recal.get("flagged"):
+        brief["recalibration"] = recal
+    elif recal.get("cause") == "intake":
+        # The target is right; what is eaten is over (or under) it.
+        brief["intake_vs_target"] = {k: recal[k] for k in (
+            "actual_weekly_kg", "target_weekly_kg", "target_kcal",
+            "intake_kcal", "intake_over_kcal",
+        )}
     # The calorie target follows the scale (progress.observed_tdee):
     # said on Sundays with its numbers, since the budget line alone
     # shows only a lower figure.

@@ -509,7 +509,7 @@ def observed_tdee(
     ]
     if len(days) < OBSERVED_MIN_DAYS:
         return None
-    weekly = _weekly_rate_kg(conn, user_id, end, OBSERVED_WINDOW_DAYS)
+    weekly = _weekly_rate_kg(conn, user_id, date, OBSERVED_WINDOW_DAYS)
     if weekly is None:
         return None
     intake = sum(days) / len(days)
@@ -552,9 +552,9 @@ def macro_targets(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
 
     Calorie target = TDEE estimate + the daily calorie delta implied
     by ``weekly_weight_change_kg`` (negative = cut, positive = bulk),
-    the TDEE being the lower of the device's and the observed one
-    (:func:`observed_tdee`), and a cut never below
-    ``CALORIE_FLOOR_KCAL``.
+    the TDEE from ``tdee_method`` (the observed one, :func:`observed_tdee`,
+    only shown next to it, or used when there is no other), and a cut
+    never below ``CALORIE_FLOOR_KCAL``. A target set by hand wins.
     Protein/fat are bodyweight-ratio targets from Settings, applied to
     the target weight when one is set below the current weight: excess
     fat needs no protein, so 1.8 g/kg of a heavy body weight overshoots
@@ -1463,18 +1463,35 @@ def _weekly_rate_kg(
     return _slope_per_week(series)
 
 
+# Below this, a calorie gap is noise: a day's log and a week's water.
+RECAL_KCAL_TOLERANCE = 100
+
+
 def recalibration_check(
     conn: sqlite3.Connection, user_id: int, date: str,
 ) -> dict:
     """Flag when the actual weight trend has drifted from the goal
-    rate long enough that the calorie target itself should change,
-    instead of silently staying wrong.
+    rate long enough that something should change, and say what:
+    the target, or what is eaten against it.
+
+    The rate's shortfall used to become a target change on its own
+    (-diff x 7700 / 7). With a target set at 1850 and 2056 a day eaten,
+    that told someone to cut to ~1650 when 1850 kept was already
+    right: the gap was on the plate, not in the target. With an
+    observed expenditure (:func:`observed_tdee`), the target the goal
+    needs is computed from it and compared to the current one; the
+    shortfall alone is only the fallback without four weeks of log.
 
     Returns:
-        dict: ``{"flagged": bool}`` plus ``actual_weekly_kg``,
-        ``target_weekly_kg``, ``suggested_daily_calorie_adjustment_kcal``
-        when there's enough data to judge (empty/False otherwise, or
-        if the goal is maintenance -- weekly_weight_change_kg == 0).
+        dict: ``{"flagged": bool}`` plus ``actual_weekly_kg`` and
+        ``target_weekly_kg`` when there's enough data to judge (empty
+        or False otherwise, or if the goal is maintenance --
+        weekly_weight_change_kg == 0). Flagged: the target should
+        change by ``suggested_daily_calorie_adjustment_kcal``. Not
+        flagged with ``cause == "intake"``: the target is right and
+        ``intake_over_kcal`` (logged average minus target, signed)
+        explains the gap; ``needed_target_kcal`` is the target the
+        goal needs.
     """
     target = float(
         db.get_setting(conn, user_id, "weekly_weight_change_kg") or 0
@@ -1485,22 +1502,35 @@ def recalibration_check(
     if actual is None:
         return {"flagged": False}
     diff = actual - target
+    base = {"actual_weekly_kg": round(actual, 2), "target_weekly_kg": target}
+    targets = macro_targets(conn, user_id, date)
     # The target already follows the weight (observed_tdee): suggesting
     # an adjustment on top would count the same shortfall twice.
-    if macro_targets(conn, user_id, date).get("tdee_source") == "observed":
-        return {
-            "flagged": False, "adjusted": True,
-            "actual_weekly_kg": round(actual, 2), "target_weekly_kg": target,
-        }
+    if targets.get("tdee_source") == "observed":
+        return {"flagged": False, "adjusted": True, **base}
     threshold = max(RECAL_ABS_THRESHOLD_KG, abs(target) * RECAL_REL_THRESHOLD)
     if abs(diff) < threshold:
-        return {
-            "flagged": False, "actual_weekly_kg": round(actual, 2),
-            "target_weekly_kg": target,
-        }
+        return {"flagged": False, **base}
+    observed = observed_tdee(conn, user_id, date)
+    current = targets.get("calorie_target_kcal")
+    if observed and current:
+        needed = observed["tdee_kcal"] + target * KCAL_PER_KG_BODY_MASS / 7
+        if target < 0:
+            needed = max(needed, CALORIE_FLOOR_KCAL)
+        needed = round(needed)
+        change = needed - current
+        if abs(change) >= RECAL_KCAL_TOLERANCE:
+            return {"flagged": True, **base, "needed_target_kcal": needed,
+                    "suggested_daily_calorie_adjustment_kcal": change}
+        over = observed["intake_kcal"] - current
+        if abs(over) >= RECAL_KCAL_TOLERANCE:
+            return {"flagged": False, "cause": "intake", **base,
+                    "needed_target_kcal": needed, "target_kcal": current,
+                    "intake_kcal": observed["intake_kcal"],
+                    "intake_over_kcal": over}
+        return {"flagged": False, **base}
     return {
-        "flagged": True, "actual_weekly_kg": round(actual, 2),
-        "target_weekly_kg": target,
+        "flagged": True, **base,
         "suggested_daily_calorie_adjustment_kcal": round(
             -diff * KCAL_PER_KG_BODY_MASS / 7
         ),
@@ -2356,5 +2386,43 @@ if __name__ == "__main__":
     db.set_setting(conn, uid, "weekly_weight_change_kg", "0")
     assert recalibration_check(conn, uid, end_date) == {"flagged": False}
     db.set_setting(conn, uid, "weekly_weight_change_kg", "-0.4")
+
+    # A real account: 1850 set by hand, 2056 eaten a day, the watch
+    # counting 2510, the weight going down 0.22 kg a week against a
+    # 0.4 goal. The target is right (observed ~2298 - 440 = ~1858):
+    # the gap is the 206 kcal eaten over it, not a target to cut by
+    # another 196.
+    real = db.create_user(conn, "real", "pw-123456")
+    db.set_setting(conn, real, "weekly_weight_change_kg", "-0.4")
+    db.set_setting(conn, real, "calorie_target_fixed_kcal", "1850")
+    rday0 = dt.date(2026, 10, 1)
+    for n in range(29):
+        day = (rday0 + dt.timedelta(days=n)).isoformat()
+        conn.execute("INSERT INTO total_calories_burned VALUES (?, ?, ?, ?, ?, 2510)",
+                     (f"re-t{n}", real, day + "T00:00:00+00:00",
+                      day + "T23:59:00+00:00", day))
+        if n < 28:
+            conn.execute(
+                "INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, "
+                "local_date, meal_type, calories, protein_g) VALUES "
+                "(?, ?, 'x', 'x', ?, 0, 2056, 150)", (f"re-n{n}", real, day))
+        conn.execute("INSERT INTO weight VALUES (?, ?, ?, ?, ?)",
+                     (f"re-w{n}", real, day + "T06:00:00+00:00", day,
+                      100 - 0.22 * n / 7))
+    conn.commit()
+    rwhen = (rday0 + dt.timedelta(days=28)).isoformat()
+    rseen = observed_tdee(conn, real, rwhen)
+    rcheck = recalibration_check(conn, real, rwhen)
+    # One rate everywhere: the observed expenditure and the check read
+    # the same weigh-ins.
+    assert rseen["weekly_kg"] == rcheck["actual_weekly_kg"] == -0.22, (rseen, rcheck)
+    assert rseen["tdee_kcal"] == 2298, rseen
+    assert rcheck["flagged"] is False and rcheck["cause"] == "intake", rcheck
+    assert rcheck["intake_over_kcal"] == 206 and rcheck["needed_target_kcal"] == 1858, rcheck
+    # A target set too high for what the body burns is the one to change.
+    db.set_setting(conn, real, "calorie_target_fixed_kcal", "2100")
+    rhigh = recalibration_check(conn, real, rwhen)
+    assert rhigh["flagged"] is True, rhigh
+    assert rhigh["suggested_daily_calorie_adjustment_kcal"] == 1858 - 2100, rhigh
 
     print("progress.py: all checks passed")

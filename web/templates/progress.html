@@ -8,19 +8,32 @@
 </div>
 {% endif %}
 
-{% if bundle.recalibration.flagged %}
+{% set recal = bundle.recalibration %}
+{% if recal.flagged or recal.cause == 'intake' %}
 <div class="card p-4" style="border-color: var(--accent-text);">
   <p class="text-sm font-medium" style="color: var(--accent-text);">
-    Rythme reel {{ bundle.recalibration.actual_weekly_kg }} kg/sem vs objectif
-    {{ bundle.recalibration.target_weekly_kg }} kg/sem -- ajustement suggere :
-    {{ '%+d'|format(bundle.recalibration.suggested_daily_calorie_adjustment_kcal) }} kcal/jour.
+    Rythme réel {{ '%+.2f'|format(recal.actual_weekly_kg) }} kg/sem pour un objectif de
+    {{ '%+.2f'|format(recal.target_weekly_kg) }} kg/sem.
+    {% if recal.flagged %}
+    Objectif calories à ajuster de {{ '%+d'|format(recal.suggested_daily_calorie_adjustment_kcal) }} kcal/jour{% if recal.needed_target_kcal %}, soit {{ recal.needed_target_kcal }} kcal{% endif %}.
+    {% else %}
+    Ton objectif ({{ recal.target_kcal }} kcal) est le bon : le calcul donne {{ recal.needed_target_kcal }} kcal.
+    L'écart vient de l'assiette : {{ recal.intake_kcal }} kcal notées par jour en moyenne,
+    soit {{ '%+d'|format(recal.intake_over_kcal) }} kcal par rapport à l'objectif.
+    {% endif %}
   </p>
+  {% if recal.needed_target_kcal %}
+  <p class="text-xs mt-1" style="color: var(--muted);">
+    Calcul : ce que tu notes et ce que fait ta balance sur 4 semaines donnent ta vraie dépense
+    ({{ observed.tdee_kcal if observed else '?' }} kcal), puis {{ '%+d'|format((recal.target_weekly_kg * 7700 / 7) | round | int) }} kcal par jour pour ton rythme visé.
+  </p>
+  {% endif %}
   {# The rate above is smoothed over weeks; a single recent weigh-in
      moving the other way is not a contradiction, it just needs
      saying -- this is the exact confusion a naked "-0.18 kg/sem"
      next to a scale that just went up caused. #}
   {% set rs = bundle.weight_progression.recent_step %}
-  {% if rs and (rs.change > 0) != (bundle.recalibration.actual_weekly_kg > 0) %}
+  {% if rs and (rs.change > 0) != (recal.actual_weekly_kg > 0) %}
   <p class="text-xs mt-1" style="color: var(--muted);">
     (derniere pesee {{ '%+.2f'|format(rs.change) }} kg sur {{ rs.days }} jours --
     n'annule pas la tendance ci-dessus, une pesee reste bruitee)
@@ -159,13 +172,15 @@
     <p class="text-2xl font-semibold mt-1 big-num">
       {{ bundle.weight_trend_14d.current_avg }} kg
     </p>
-    <p class="text-xs mt-0.5" style="color: {{ 'var(--good)' if bundle.weight_trend_14d.delta < 0 else 'var(--text-secondary)' }};">
-      {{ '%+.2f'|format(bundle.weight_trend_14d.delta) }} kg vs 14j precedents
+    {% set wt = bundle.weight_trend_14d %}
+    {% set sparse = [wt.current_days, wt.past_days] | min < 3 %}
+    <p class="text-xs mt-0.5" style="color: {{ 'var(--muted)' if sparse else 'var(--good)' if wt.delta < 0 else 'var(--text-secondary)' }};">
+      {{ '%+.2f'|format(wt.delta) }} kg vs 14j précédents
     </p>
     {# Two readings a fortnight apart look identical to fourteen here
        without this line. #}
     <p class="text-xs mt-0.5" style="color: var(--muted);">
-      {{ bundle.weight_trend_14d.current_days }}+{{ bundle.weight_trend_14d.past_days }} jours peses
+      {{ wt.current_days }}+{{ wt.past_days }} jours pesés{% if sparse %} : trop peu pour cette moyenne, fie-toi à la tendance ci-dessous{% endif %}
     </p>
     {% else %}
     <p class="text-sm mt-1" style="color: var(--muted);">Pas assez de donnees</p>
@@ -198,15 +213,20 @@
     {{ sparkline(weight_values[-28:]) if weight_values is defined else '' }}
   </div>
   <div class="card p-4 big-stat has-pop" tabindex="0" style="--metric-color: var(--orange);">
-    <div class="pop left" role="tooltip">Ce que tu as mangé moins ce que tu as dépensé, en moyenne par jour noté. Négatif = déficit : c'est ce qui fait baisser le poids.<br><span style="color: var(--muted);">La courbe : les calories notées chaque jour.</span></div>
+    <div class="pop left" role="tooltip">Ce que tu as mangé moins ce que la montre dit que tu as dépensé (séances comprises), en moyenne par jour noté. Négatif = déficit.<br>La montre compte souvent large : la ligne « selon ta balance » est le déficit que ton poids montre vraiment.<br><span style="color: var(--muted);">La courbe : la balance de chaque jour.</span></div>
     <p class="caption">Balance calorique (7j)</p>
     {% if bundle.calorie_balance_7d %}
     <p class="text-2xl font-semibold mt-1 big-num">
       {{ '%+d'|format(bundle.calorie_balance_7d.avg_balance_kcal) }} kcal/j
     </p>
     <p class="text-xs mt-0.5" style="color: var(--muted);">
-      {{ bundle.calorie_balance_7d.days_logged }} jour{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }} logue{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }}
+      selon la montre · {{ bundle.calorie_balance_7d.days_logged }} jour{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }} noté{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }}
     </p>
+    {% if observed %}
+    <p class="text-xs mt-0.5" style="color: var(--text-secondary);">
+      selon ta balance : {{ '%+d'|format((observed.weekly_kg * 7700 / 7) | round | int) }} kcal/j (4 sem.)
+    </p>
+    {% endif %}
     {% else %}
     <p class="text-sm mt-1" style="color: var(--muted);">Pas encore de nutrition loguee</p>
     {% endif %}
