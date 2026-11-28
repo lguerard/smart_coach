@@ -1685,7 +1685,8 @@ def progress_page(request: Request) -> HTMLResponse:
         "AND local_date >= ? GROUP BY local_date ORDER BY local_date",
         (user_id, start90),
     ).fetchall()
-    calorie_series = progress.daily_calorie_balance(conn, user_id, date, 30)
+    calorie_series = progress.daily_calorie_balance(
+        conn, user_id, (dt.date.fromisoformat(date) - dt.timedelta(days=1)).isoformat(), 30)
     protein_series = conn.execute(
         "SELECT local_date, SUM(protein_g) AS protein_g FROM nutrition "
         "WHERE user_id = ? AND local_date >= ? GROUP BY local_date "

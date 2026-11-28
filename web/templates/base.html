@@ -204,6 +204,30 @@
   </script>
   <div id="xp-toasts" class="xp-toasts" aria-live="polite"></div>
   <script>
+    // A hover card never opens off-screen: the CSS anchors it by its
+    // tile's column, which a phone's narrow 4-column grid still defeats
+    // (the third tile's card ran 60 px past the edge). Measured when it
+    // opens, and nudged back inside (``translate``, which adds to the
+    // opening animation's transform and works whichever side the card
+    // is anchored on).
+    (() => {
+      const fit = (event) => {
+        const host = event.target.closest && event.target.closest('.has-pop');
+        const pop = host && host.querySelector(':scope > .pop');
+        if (!pop) return;
+        pop.style.translate = '';
+        const box = pop.getBoundingClientRect(), edge = 8;
+        const right = document.documentElement.clientWidth - edge;
+        let shift = 0;
+        if (box.right > right) shift = right - box.right;
+        if (box.left + shift < edge) shift = edge - box.left;
+        if (shift) pop.style.translate = Math.round(shift) + 'px 0';
+      };
+      document.addEventListener('mouseover', fit);
+      document.addEventListener('focusin', fit);
+    })();
+  </script>
+  <script>
     // Celebrations: confetti and "+XP" toasts, for a trophy or a quest.
     // Nothing moves when the viewer asked for less motion; the toast
     // still says what was won.

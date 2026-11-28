@@ -224,8 +224,9 @@ def daily_calorie_balance(
 
     Returns:
         list[dict]: ``{"date": ..., "balance_kcal": ...}`` for each
-        day that has logged nutrition -- unlogged days are skipped
-        rather than assumed to be zero intake.
+        day that has logged nutrition -- unlogged days, and days logged
+        too thinly to be complete, are skipped rather than assumed to be
+        (near) zero intake.
     """
     start = (
         dt.date.fromisoformat(end_date) - dt.timedelta(days=days - 1)
@@ -244,7 +245,10 @@ def daily_calorie_balance(
             "SELECT SUM(calories) AS total FROM nutrition WHERE "
             "user_id = ? AND local_date = ?", (user_id, date),
         ).fetchone()["total"]
-        if intake is not None:
+        # A day logged under OBSERVED_MIN_DAY_KCAL looks partial (a
+        # breakfast alone, today's log in progress): counted, it read
+        # as a deficit nobody made.
+        if intake is not None and intake >= OBSERVED_MIN_DAY_KCAL:
             burn = _burn_for_date(conn, user_id, date, weight_kg)
             series.append(
                 {"date": date, "balance_kcal": round(intake - burn)}
@@ -267,7 +271,10 @@ def calorie_balance_for_range(
         dict: ``avg_balance_kcal`` (negative = deficit), ``days_logged``,
         or ``{}`` if no day in the window has nutrition data.
     """
-    series = daily_calorie_balance(conn, user_id, end_date, days)
+    # The days before ``end_date``: today is still being eaten (and
+    # burned), the same rule as tdee_estimate and observed_tdee.
+    yesterday = (dt.date.fromisoformat(end_date) - dt.timedelta(days=1)).isoformat()
+    series = daily_calorie_balance(conn, user_id, yesterday, days)
     if not series:
         return {}
     balances = [row["balance_kcal"] for row in series]
@@ -287,8 +294,11 @@ def protein_trend(
         ratio are known), ``days_logged``, or ``{}`` if nothing
         logged in the window.
     """
+    # The days before ``end_date`` (today is still being eaten), and
+    # only those logged in full: a breakfast alone read as a low day.
+    last = (dt.date.fromisoformat(end_date) - dt.timedelta(days=1)).isoformat()
     start = (
-        dt.date.fromisoformat(end_date) - dt.timedelta(days=days - 1)
+        dt.date.fromisoformat(end_date) - dt.timedelta(days=days)
     ).isoformat()
     # One total per day: the diary has a row per meal (or per food), so
     # averaging the rows read a day logged meal by meal as a third of
@@ -296,8 +306,8 @@ def protein_trend(
     rows = conn.execute(
         "SELECT local_date, SUM(protein_g) AS protein_g FROM nutrition "
         "WHERE user_id = ? AND local_date BETWEEN ? AND ? AND protein_g IS "
-        "NOT NULL GROUP BY local_date",
-        (user_id, start, end_date),
+        "NOT NULL GROUP BY local_date HAVING SUM(calories) >= ?",
+        (user_id, start, last, OBSERVED_MIN_DAY_KCAL),
     ).fetchall()
     if not rows:
         return {}
@@ -312,7 +322,10 @@ def protein_trend(
     ).fetchone()
     ratio = db.get_setting(conn, user_id, "protein_target_g_per_kg")
     if weight_row and ratio:
-        result["target_g"] = round(weight_row["kg"] * float(ratio), 1)
+        # The same weight as the day's target (macro_targets): the
+        # target weight when it is lower.
+        result["target_g"] = round(
+            macro_weight_kg(conn, user_id, weight_row["kg"]) * float(ratio), 1)
     return result
 
 
@@ -1688,8 +1701,19 @@ if __name__ == "__main__":
                 "(?, ?, 'x', 'x', ?, ?, 500, ?, 50, 15)",
                 (f"{day}-{n}", meal_uid, day, n + 1, grams))
     meal_conn.commit()
-    by_day = protein_trend(meal_conn, meal_uid, "2026-11-21")
+    by_day = protein_trend(meal_conn, meal_uid, "2026-11-22")
     assert by_day["avg_protein_g"] == 120.0 and by_day["days_logged"] == 2, by_day
+    # Today, still being eaten, and a day logged too thinly are left out.
+    assert protein_trend(meal_conn, meal_uid, "2026-11-21")["days_logged"] == 1
+    meal_conn.execute(
+        "INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, local_date, "
+        "meal_type, calories, protein_g) VALUES ('thin', ?, 'x', 'x', "
+        "'2026-11-22', 1, 400, 20)", (meal_uid,))
+    assert protein_trend(meal_conn, meal_uid, "2026-11-23")["days_logged"] == 2
+    meal_conn.execute("INSERT INTO weight VALUES ('mw', ?, 'x', '2026-11-20', 100.0)",
+                      (meal_uid,))
+    db.set_setting(meal_conn, meal_uid, "target_weight_kg", "85")
+    assert protein_trend(meal_conn, meal_uid, "2026-11-22")["target_g"] == 85 * 1.8
     # target_g uses the default protein_target_g_per_kg (1.8) x latest
     # weight, since both a weight reading and the ratio setting exist
     assert db.get_setting(conn, uid, "protein_target_g_per_kg") == "1.8"
