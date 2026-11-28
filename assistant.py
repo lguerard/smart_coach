@@ -1396,9 +1396,8 @@ def tool_progres(conn, ctx, args) -> dict:
                 value = {k: v for k, v in value.items()
                          if not isinstance(v, list) or len(v) <= 8}
             out[key] = value
-    # Protein per DAY over the last 7 days (progress.protein_trend
-    # averages per diary entry, so a day logged meal by meal reads as a
-    # third of what was eaten).
+    # Protein per DAY over the last 7 days, finished yesterday (today
+    # is still being eaten), with the day's target.
     days = [progress.intake_for_date(conn, ctx["user_id"], d).get("protein_g")
             for d in _dates(_plus(ctx["today"], -1), 7)]
     logged = [p for p in days if p is not None]

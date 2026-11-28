@@ -290,9 +290,13 @@ def protein_trend(
     start = (
         dt.date.fromisoformat(end_date) - dt.timedelta(days=days - 1)
     ).isoformat()
+    # One total per day: the diary has a row per meal (or per food), so
+    # averaging the rows read a day logged meal by meal as a third of
+    # what was eaten.
     rows = conn.execute(
-        "SELECT protein_g FROM nutrition WHERE user_id = ? AND "
-        "local_date BETWEEN ? AND ? AND protein_g IS NOT NULL",
+        "SELECT local_date, SUM(protein_g) AS protein_g FROM nutrition "
+        "WHERE user_id = ? AND local_date BETWEEN ? AND ? AND protein_g IS "
+        "NOT NULL GROUP BY local_date",
         (user_id, start, end_date),
     ).fetchall()
     if not rows:
@@ -1642,6 +1646,20 @@ if __name__ == "__main__":
 
     protein = protein_trend(conn, uid, end_date)
     assert protein["avg_protein_g"] == 140.0
+    # A day logged meal by meal counts as the day's total, not a meal.
+    meal_conn = db.connect(Path(tempfile.mkdtemp()) / "meals.db")
+    db.init_db(meal_conn)
+    meal_uid = db.create_user(meal_conn, "meals", "password1234")
+    for day in ("2026-11-20", "2026-11-21"):
+        for n, grams in enumerate((30, 40, 50)):
+            meal_conn.execute(
+                "INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, local_date, "
+                "meal_type, calories, protein_g, carbs_g, fat_g) VALUES "
+                "(?, ?, 'x', 'x', ?, ?, 500, ?, 50, 15)",
+                (f"{day}-{n}", meal_uid, day, n + 1, grams))
+    meal_conn.commit()
+    by_day = protein_trend(meal_conn, meal_uid, "2026-11-21")
+    assert by_day["avg_protein_g"] == 120.0 and by_day["days_logged"] == 2, by_day
     # target_g uses the default protein_target_g_per_kg (1.8) x latest
     # weight, since both a weight reading and the ratio setting exist
     assert db.get_setting(conn, uid, "protein_target_g_per_kg") == "1.8"

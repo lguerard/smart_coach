@@ -149,6 +149,22 @@ def answer(
             "au même niveau.")
 
 
+def _days_done_as(conn, user_id: int, session_type: str, start: str,
+                  end: str) -> list[str]:
+    """Days between ``start`` and ``end`` when a ``session_type``
+    session was done, whatever was planned (declared, or recognised from
+    the activity's name)."""
+    days = {r[0] for r in conn.execute(
+        "SELECT local_date FROM session_done WHERE user_id = ? AND local_date "
+        "BETWEEN ? AND ? UNION SELECT local_date FROM exercise_sessions WHERE "
+        "user_id = ? AND local_date BETWEEN ? AND ?",
+        (user_id, start, end, user_id, start, end))}
+    return sorted(
+        day for day in days
+        if (done_sessions.done_on(conn, user_id, day) or {}).get("session_type")
+        == session_type)
+
+
 def layoff(
     conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
 ) -> Optional[str]:
@@ -170,10 +186,17 @@ def layoff(
         return bool(known) and known["session_type"] not in (
             done_sessions.NOTHING, done_sessions.OTHER)
 
+    # The same session done on another day than planned (moved by a day,
+    # done on a rest day) is a session done: it is no break.
+    elsewhere = _days_done_as(conn, user_id, session_type,
+                              _plus(date, -60), _plus(date, -1))
     recent = [row["local_date"] for row in planned[:LAYOFF_MISSES]]
-    if len(recent) == LAYOFF_MISSES and not any(done(d) for d in recent):
+    if (len(recent) == LAYOFF_MISSES and not any(done(d) for d in recent)
+            and not any(day >= recent[-1] for day in elsewhere)):
         return f"reprise : les {LAYOFF_MISSES} dernieres seances de ce type n'ont pas ete faites"
-    last_done = next((row["local_date"] for row in planned if done(row["local_date"])), None)
+    last_done = max(
+        [row["local_date"] for row in planned if done(row["local_date"])][:1] + elsewhere,
+        default=None)
     if last_done and (dt.date.fromisoformat(date)
                       - dt.date.fromisoformat(last_done)).days > LAYOFF_DAYS:
         return f"reprise : pas de seance de ce type depuis plus de {LAYOFF_DAYS} jours"
@@ -346,6 +369,32 @@ if __name__ == "__main__":
                                 {}, {})
     assert decided["level"] == 5, decided["level"]
     assert decided["level_reason"].startswith("reprise"), decided["level_reason"]
+
+    # Done on another day than planned: no break. Two treadmill sessions
+    # planned and missed, but the treadmill done the day after each.
+    fourth = db.create_user(conn, "f", "pw-123456")
+    for date in ("2026-11-16", "2026-11-18"):
+        conn.execute(
+            "INSERT INTO coach_log (user_id, created_at, local_date, status, "
+            "session_type, level, message, tier) VALUES (?, 'x', ?, 'green', "
+            "'treadmill', 4, 'm', 'train')", (fourth, date))
+    for date in ("2026-11-17", "2026-11-19"):
+        done_sessions.declare(conn, fourth, date, "treadmill", today=date)
+    conn.commit()
+    assert layoff(conn, fourth, "treadmill", "2026-11-20") is None
+    assert layoff(conn, fourth, "treadmill", "2026-11-28") is None  # 9 days: fine
+    # Nothing at all of that type for long: still a break.
+    assert "jours" in layoff(conn, fourth, "treadmill", "2026-12-05")
+    # Done on another day, but before the two misses: still a break.
+    fifth = db.create_user(conn, "g", "pw-123456")
+    done_sessions.declare(conn, fifth, "2026-11-15", "treadmill", today="2026-11-15")
+    for date in ("2026-11-16", "2026-11-18"):
+        conn.execute(
+            "INSERT INTO coach_log (user_id, created_at, local_date, status, "
+            "session_type, level, message, tier) VALUES (?, 'x', ?, 'green', "
+            "'treadmill', 4, 'm', 'train')", (fifth, date))
+    conn.commit()
+    assert "2 dernieres" in layoff(conn, fifth, "treadmill", "2026-11-20")
 
     # The week: planned against done.
     week = week_sessions(conn, other, "2026-10-26")
