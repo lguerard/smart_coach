@@ -70,6 +70,13 @@
         class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
     </label>
     <label class="block text-sm">
+      Pente maximale du tapis (%) -- la marche monte jusqu'a cette pente
+      avant d'aller plus vite
+      <input name="treadmill_max_incline_pct" type="number" min="0" max="30" step="1"
+        value="{{ settings.treadmill_max_incline_pct or 15 }}"
+        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
+    </label>
+    <label class="block text-sm">
       Kettlebell (poids en kg -- vide = seulement le poids du corps ;
       renseigne, les circuits passent au goblet squat, swing, rowing et
       developpe)
@@ -143,7 +150,7 @@
       Duree max de seance (min) -- au-dela de la vitesse/reps max, la
       seance s'allonge jusqu'a ce plafond
       <input name="session_cap_min" type="number" min="10" max="240"
-        value="{{ settings.session_cap_min }}"
+        value="{{ settings.session_cap_min or 40 }}"
         class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
     </label>
     <label class="block text-sm">

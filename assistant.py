@@ -609,6 +609,7 @@ READ_TOOLS = [
 PARAMS = {
     "kettlebell_kg": ("number", 2, 48),
     "session_cap_min": ("number", 10, 240),
+    "treadmill_max_incline_pct": ("number", 0, 30),
     "kettlebell_circuits": ("choice", ("A", "AB", "B")),
     "message_style": ("choice", ("texte", "fiche")),
     "ask_sleep": ("bool",),

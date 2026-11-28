@@ -26,6 +26,7 @@ NUMBERS = {
     "calorie_target_fixed_kcal": ("Objectif calories fixe", 1200, 5000, True, True),
     "weekly_weight_change_kg": ("Rythme visé", -1.5, 1, False, False),
     "session_cap_min": ("Durée maximale", 10, 240, True, False),
+    "treadmill_max_incline_pct": ("Pente maximale du tapis", 0, 30, True, False),
     "bmr_manual_kcal": ("Métabolisme de base", 800, 4000, True, True),
     "height_cm": ("Taille", 100, 250, False, True),
     "age_years": ("Âge", 10, 110, True, True),

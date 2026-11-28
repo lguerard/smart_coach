@@ -979,7 +979,12 @@ DEFAULT_SETTINGS = {
     "schedule": json.dumps(DEFAULT_SCHEDULE),
     # Max session duration: sessions stay dense and short by default;
     # raise this to let high levels extend the session instead.
-    "session_cap_min": "30",
+    # Long enough for a 5-round circuit (~42 min) or a walk that has
+    # stopped getting steeper or faster; was 30.
+    "session_cap_min": "40",
+    # The treadmill's steepest setting: the walk climbs to it (training.
+    # treadmill_values) before going faster.
+    "treadmill_max_incline_pct": "15",
     # Calendar checked for real-life conflicts before pushing tonight's
     # session (gcal.find_available_start) -- "primary" (the account's
     # main calendar) if unset. Only relevant if calendar_name differs
@@ -1094,6 +1099,18 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute(
             "INSERT OR REPLACE INTO settings (user_id, key, value) VALUES "
             "(?, 'stretch_end_migrated', '1')", (user_id,))
+    # The session cap's default went from 30 to 40 minutes: an account
+    # still on the old default follows it (once; a value chosen after
+    # stays).
+    for (user_id,) in conn.execute(
+        "SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM settings "
+        "WHERE key = 'cap_40_migrated')").fetchall():
+        conn.execute(
+            "UPDATE settings SET value = '40' WHERE user_id = ? AND "
+            "key = 'session_cap_min' AND value = '30'", (user_id,))
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (user_id, key, value) VALUES "
+            "(?, 'cap_40_migrated', '1')", (user_id,))
     meal_cols = {
         row["name"] for row in conn.execute("PRAGMA table_info(meal_estimates)")
     }
@@ -1184,6 +1201,9 @@ def create_user(
     conn.execute(
         "INSERT OR IGNORE INTO settings (user_id, key, value) VALUES "
         "(?, 'stretch_end_migrated', '1')", (user_id,))
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (user_id, key, value) VALUES "
+        "(?, 'cap_40_migrated', '1')", (user_id,))
     conn.commit()
     return user_id
 

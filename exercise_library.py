@@ -630,13 +630,20 @@ def equipment_for(conn, user_id: int) -> dict:
         dict: ``kettlebell_kg`` (float) when a kettlebell weight is set;
         ``kettlebell_circuits`` (``"A"`` or ``"B"``) when only one
         circuit is done; ``low_ceiling`` when nothing may go above the
-        head (``LOW_CEILING``).
+        head (``LOW_CEILING``); ``treadmill_max_incline_pct``, the
+        treadmill's steepest setting.
     """
     import db
 
     out = {}
     if db.get_setting(conn, user_id, "low_ceiling") == "1":
         out["low_ceiling"] = True
+    try:
+        out["treadmill_max_incline_pct"] = int(float(
+            (db.get_setting(conn, user_id, "treadmill_max_incline_pct")
+             or db.DEFAULT_SETTINGS["treadmill_max_incline_pct"]).replace(",", ".")))
+    except ValueError:
+        pass
     only = (db.get_setting(conn, user_id, "kettlebell_circuits")
             or db.DEFAULT_SETTINGS["kettlebell_circuits"])
     if only in ("A", "B"):

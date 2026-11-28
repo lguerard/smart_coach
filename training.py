@@ -1583,7 +1583,7 @@ def session_type_for_weekday(
 # Density-first philosophy: a higher level first packs more work into
 # the same slot (speed, reps, rounds); only once intensity is maxed
 # does the session get LONGER, and never past the user's cap.
-DEFAULT_SESSION_CAP_MIN = 30
+DEFAULT_SESSION_CAP_MIN = 40
 SESSION_CAP_FLOOR_MIN, SESSION_CAP_CEIL_MIN = 10, 240
 
 
@@ -1605,20 +1605,35 @@ def session_cap_min(conn: sqlite3.Connection, user_id: int) -> int:
     return max(SESSION_CAP_FLOOR_MIN, min(SESSION_CAP_CEIL_MIN, cap))
 
 
+# The walk: faster first (levels 0-4, 5.5 -> 6.3 km/h at 12 %), then
+# steeper, one point a level, up to the treadmill's own top (Settings,
+# 15 % by default), then faster again up to 7 km/h. From level 5 it
+# also lasts 2 minutes longer a level, up to the session cap. Steeper
+# before faster: on a slope the effort (and the calories) climbs a lot
+# for little speed, and walking stays walking -- 7 km/h is where a walk
+# turns into a jog.
+TREADMILL_BASE_INCLINE = 12
+TREADMILL_SPEED_STEP_LEVELS = 4
+TREADMILL_TOP_SPEED = 7.0
+
+
 def treadmill_values(
     level: int, cap_min: int = DEFAULT_SESSION_CAP_MIN,
     date: Optional[str] = None,
     equipment: Optional[dict] = None,
 ) -> dict:
-    """Level -> treadmill workout values.
-
-    Speed climbs until level 8 caps it at 7.0 km/h; levels above that
-    extend the walk instead (+4 min per level), up to ``cap_min``.
-    """
+    """Level -> treadmill workout values (see the ladder above)."""
+    top = (equipment or {}).get("treadmill_max_incline_pct", 15)
+    base = min(TREADMILL_BASE_INCLINE, max(0, top))
+    first = min(level, TREADMILL_SPEED_STEP_LEVELS)
+    speed = round(5.5 + 0.2 * first, 1)
+    steps = max(0, level - TREADMILL_SPEED_STEP_LEVELS)
+    climb = min(steps, max(0, top) - base)
+    speed = min(round(speed + 0.2 * (steps - climb), 1), TREADMILL_TOP_SPEED)
     return {
-        "speed_kmh": min(round(5.5 + level * 0.2, 1), 7.0),
-        "incline_pct": 12,
-        "duration_min": min(20 + 4 * max(0, level - 7), cap_min),
+        "speed_kmh": speed,
+        "incline_pct": base + climb,
+        "duration_min": min(20 + 2 * steps, cap_min),
     }
 
 
@@ -2618,14 +2633,21 @@ if __name__ == "__main__":
     assert "rowing kettlebell a deux mains (16 kg) 8" in kb_text, kb_text
     assert "developpe au sol, 1 bras (16 kg) 6/bras" in kb_text, kb_text
 
-    # Density-first duration: fixed until speed caps (level 7), then
-    # +4 min per level, never past the cap.
-    assert treadmill_values(5)["duration_min"] == 20
-    assert treadmill_values(9, cap_min=45)["duration_min"] == 28
+    # The walk: faster to level 4, then steeper a point a level up to
+    # the treadmill's top, then faster again; 2 min longer a level from
+    # level 5, never past the cap.
+    assert treadmill_values(4) == {"speed_kmh": 6.3, "incline_pct": 12, "duration_min": 20}
+    assert treadmill_values(7) == {"speed_kmh": 6.3, "incline_pct": 15, "duration_min": 26}
+    assert treadmill_values(10) == {"speed_kmh": 6.9, "incline_pct": 15, "duration_min": 32}
+    top12 = {"treadmill_max_incline_pct": 12}
+    assert treadmill_values(5, equipment=top12)["incline_pct"] == 12
+    assert treadmill_values(8, equipment=top12)["speed_kmh"] == 7.0
+    assert treadmill_values(10, equipment={"treadmill_max_incline_pct": 8})["incline_pct"] == 8
+    assert all(treadmill_values(n)["speed_kmh"] <= 7.0 for n in range(11))
     assert treadmill_values(10, cap_min=30)["duration_min"] == 30
     assert lower_body_values(8, cap_min=60)["duration_min"] == 42
     assert lower_body_values(8, cap_min=30)["duration_min"] == 30
-    assert upper_body_values(0)["duration_min"] == 30
+    assert upper_body_values(0)["duration_min"] == 30  # 3 rounds, under the cap
     assert "min)" in format_description_fr(
         "lower_body", 4, lower_body_values(4), "green",
     )
@@ -2662,13 +2684,13 @@ if __name__ == "__main__":
         conn, uid, "schedule", db_module.DEFAULT_SETTINGS["schedule"],
     )
 
-    assert session_cap_min(conn, uid) == 30  # default
+    assert session_cap_min(conn, uid) == 40  # default
     db_module.set_setting(conn, uid, "session_cap_min", "60")
     assert session_cap_min(conn, uid) == 60
     db_module.set_setting(conn, uid, "session_cap_min", "9999")
     assert session_cap_min(conn, uid) == SESSION_CAP_CEIL_MIN
     db_module.set_setting(conn, uid, "session_cap_min", "garbage")
-    assert session_cap_min(conn, uid) == 30
+    assert session_cap_min(conn, uid) == 40
 
     conn.executemany(
         "INSERT INTO resting_heart_rate VALUES (?, ?, ?, ?, ?)",
@@ -2776,9 +2798,10 @@ if __name__ == "__main__":
     assert get_level(pc, pu, "treadmill") == 0
     assert plan["tier"] == TIER_RECOVERY, plan
     assert plan["recovery_kind"] == RECOVERY_ACTIVE, plan
-    # Never longer than the session cap (30 min by default): the walk
-    # is 35 min only for someone whose sessions may last that long.
-    assert plan["values"] == {**ACTIVE_RECOVERY_VALUES, "duration_min": 30}, plan
+    # Never longer than the session cap (40 min by default, so the whole
+    # 35-minute walk; a 30-minute cap shortens it).
+    assert plan["values"] == ACTIVE_RECOVERY_VALUES, plan
+    assert recovery_values(RECOVERY_ACTIVE, 30)["duration_min"] == 30
     assert plan["values"]["incline_pct"] > 0
     assert recovery_values(RECOVERY_ACTIVE, 45)["duration_min"] == 35
     assert recovery_values(None, 15)["duration_min"] == 15
