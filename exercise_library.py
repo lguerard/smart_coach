@@ -922,7 +922,10 @@ def fits(slot: str, entry: dict, equipment: Optional[dict] = None) -> bool:
 
 def variant_by_key(slot: str, key: str, equipment: Optional[dict] = None) -> Optional[dict]:
     """A move for this place, in ``session_variants``' shape: one of the
-    slot's family first, else any move of the catalogue that fits."""
+    slot's family first, else any move of the catalogue that fits.
+    None for a place no programme has (a forged form)."""
+    if slot not in LADDERS and slot not in KETTLEBELL_LADDERS:
+        return None
     lad = ladder(slot, equipment)
     found = next((v for v in alternatives(slot, equipment) if v["key"] == key), None)
     if found is None:
@@ -1172,4 +1175,6 @@ if __name__ == "__main__":
     assert variant_by_key("kb_row_sec", "plank", _kb)  # timed place: a hold fits
     assert variant_by_key("squats", "plank", _kb) is None  # counted place: it does not
     assert variant_by_key("squats", "wall_sit", _kb) is None
+    assert variant_by_key("", "kb_swing") is None
+    assert variant_by_key("no_such_slot", "kb_swing") is None
     print("exercise_library.py: all checks passed")

@@ -807,6 +807,17 @@ CREATE INDEX IF NOT EXISTS idx_custom_moves_user
     ON custom_moves(user_id, session_type);
 -- A programme move replaced by another of its family (custom_moves
 -- swaps): the slot keeps its amount and its place, the move changes.
+-- The level each session type was given on a day (training.plan_day):
+-- decided once, so a second run of the morning, or a planning changed
+-- and changed back, never moves it again.
+CREATE TABLE IF NOT EXISTS level_days (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    session_type TEXT NOT NULL,
+    local_date TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    PRIMARY KEY (user_id, session_type, local_date)
+);
+
 CREATE TABLE IF NOT EXISTS slot_swaps (
     user_id INTEGER NOT NULL REFERENCES users(id),
     session_type TEXT NOT NULL,

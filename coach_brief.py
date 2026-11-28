@@ -498,7 +498,8 @@ def review_brief(payload: dict) -> dict:
         review["steps"] = {"value": steps["value"], "goal": steps.get("goal")}
         if steps.get("verdict") == "low":
             misses.append("pas")
-        elif steps.get("verdict") in ("reached", "close"):
+        # Close (70-99 %) is neither: 7,300 of 10,000 read as "done".
+        elif steps.get("verdict") == "reached":
             wins.append("pas")
     review["wins"], review["misses"] = wins, misses
     review["verdict"] = ("good" if wins and not misses
@@ -911,4 +912,9 @@ if __name__ == "__main__":
         "done": "Kettlebell a la maison",
         "instead_of": "marche de recuperation"}, changed_brief
     assert "yesterday_session" not in build_brief(_payload())
+    # 73 % of the step goal is not "done".
+    close = review_brief({"movement_yesterday": {"steps": {
+        "value": 7300, "goal": 10000, "verdict": "close"}}})
+    assert "pas" not in close["wins"] and "pas" not in close["misses"], close
+    assert close["steps"] == {"value": 7300, "goal": 10000}, close
     print("coach_brief.py: all checks passed")

@@ -2159,6 +2159,28 @@ def heavier_bell_levels(
     return changed
 
 
+def _level_decided(
+    conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
+) -> Optional[dict]:
+    """Today's level decision for this type, when one was made."""
+    row = conn.execute(
+        "SELECT decision FROM level_days WHERE user_id = ? AND "
+        "session_type = ? AND local_date = ?", (user_id, session_type, date),
+    ).fetchone()
+    return json.loads(row["decision"]) if row else None
+
+
+def _record_level_decision(
+    conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
+    decision: dict,
+) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO level_days (user_id, session_type, "
+        "local_date, decision) VALUES (?, ?, ?, ?)",
+        (user_id, session_type, date, json.dumps(decision)))
+    conn.commit()
+
+
 def plan_day(
     conn: sqlite3.Connection, user_id: int, date: str, template: dict,
     wellness: dict, illness: dict, tsb: Optional[float] = None,
@@ -2211,7 +2233,25 @@ def plan_day(
         baseline = rhr_baseline(conn, user_id, date)
         feedback = recent_feedback(conn, user_id, session_type)
         status = compute_status(wellness, baseline, feedback, extra)
-        if tier_info is None:
+        decided = _level_decided(conn, user_id, session_type, date)
+        if tier_info is None and decided is not None:
+            # Already decided today (the morning run again, a planning
+            # changed and changed back): the same level, not one more
+            # step -- a green day once moved it at every run. A level
+            # set by hand since is kept as it is.
+            level = get_level(conn, user_id, session_type)
+            reason = (decided.get("reason") if level == decided["level"]
+                      else f"niveau regle a la main : {level}")
+            until = get_deload_until(conn, user_id, session_type)
+            deload = {"in_deload": bool(until and date <= until),
+                      "deload_triggered": bool(decided.get("deload_triggered")
+                                               and level == decided["level"])}
+            if deload["deload_triggered"]:
+                deload["trigger"] = decided.get("trigger")
+            tier_info = tier_after_guardrail(
+                status, level, active_recoveries_recent(conn, user_id, date),
+            )
+        elif tier_info is None:
             import missed_sessions
 
             # Back after a break (missed twice in a row, or none for ten
@@ -2252,6 +2292,10 @@ def plan_day(
             tier_info = tier_after_guardrail(
                 status, level, active_recoveries_recent(conn, user_id, date),
             )
+            _record_level_decision(conn, user_id, session_type, date, {
+                "level": level, "reason": reason,
+                "deload_triggered": bool(deload.get("deload_triggered")),
+                "trigger": deload.get("trigger")})
         else:
             # A rest or recovery day is not scored against the level
             # system: no further cut, no red counted for a session that
@@ -2381,6 +2425,15 @@ if __name__ == "__main__":
     from pathlib import Path
 
     import db as db_module
+
+    # The scenarios below replay the same day on purpose, each from its
+    # own start: today's decision is cleared before each one (the
+    # once-a-day rule has its own check, with the real function).
+    _plan_day_once = plan_day
+
+    def plan_day(conn, *args, **kwargs):  # noqa: F811
+        conn.execute("DELETE FROM level_days")
+        return _plan_day_once(conn, *args, **kwargs)
 
     assert adjust_level(0, "red") == 0
     assert adjust_level(10, "green") == 10
@@ -2792,6 +2845,28 @@ if __name__ == "__main__":
     held = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     assert held["status"] == "green" and held["level"] == 3, held
     assert "trop dure" in held["level_reason"], held
+    # Decided once a day: the morning run again (or a planning changed
+    # and changed back) gives the same level, not one more step.
+    pc, pu = _fresh()
+    set_level(pc, pu, "treadmill", 3)
+    first = _plan_day_once(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
+    again = _plan_day_once(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
+    assert first["level"] == again["level"] == 4, (first, again)
+    assert get_level(pc, pu, "treadmill") == 4
+    assert again["level_reason"] == first["level_reason"], again
+    # A red day counted once too, and a level set by hand since stays.
+    set_level(pc, pu, "treadmill", 2)
+    by_hand = _plan_day_once(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
+    assert by_hand["level"] == 2 and "a la main" in by_hand["level_reason"], by_hand
+    pc, pu = _fresh()
+    set_level(pc, pu, "treadmill", 3)
+    for _ in range(3):
+        _plan_day_once(pc, pu, D, _template(pc, pu, 0), RED, HEALTHY)
+    assert get_red_streak(pc, pu, "treadmill") == 1
+    assert get_level(pc, pu, "treadmill") == 2
+    # The next day decides afresh.
+    nxt = (dt.date.fromisoformat(D) + dt.timedelta(days=1)).isoformat()
+    assert _level_decided(pc, pu, "treadmill", nxt) is None
     # ...and a skipped last session of the type holds it too.
     pc, pu = _fresh()
     set_level(pc, pu, "treadmill", 3)

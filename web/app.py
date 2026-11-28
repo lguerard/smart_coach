@@ -59,6 +59,7 @@ import nutrition_fixes
 import missed_sessions
 import sent_log
 import session_history
+import settings_check
 import sleep_analysis
 import sleep_feedback
 import quick_links
@@ -2728,9 +2729,14 @@ async def save_settings(request: Request, background: BackgroundTasks):
     user_id = current_user_id(request)
     form = await request.form()
     old_kg = exercise_library.equipment_for(conn, user_id).get("kettlebell_kg")
+    refused: list[str] = []
     for key in db.DEFAULT_SETTINGS:
         if key in form:
-            db.set_setting(conn, user_id, key, str(form[key]).strip())
+            value, note = settings_check.clean(key, str(form[key]))
+            if value is None:
+                refused.append(note)
+            else:
+                db.set_setting(conn, user_id, key, value)
     # Modules: a box per page, ticked = shown. Only on the form that
     # carries the boxes (others leave the menu as it is).
     if "modules_form" in form:
@@ -2769,7 +2775,11 @@ async def save_settings(request: Request, background: BackgroundTasks):
     for session_type in training.SESSION_LABEL_FR:
         field = f"level_{session_type}"
         if field in form and str(form[field]).strip():
-            training.set_level(conn, user_id, session_type, int(form[field]))
+            level = settings_check.level(str(form[field]))
+            if level is None:
+                refused.append(f"Niveau « {form[field]} » refusé (0 à 10), ancien gardé.")
+            else:
+                training.set_level(conn, user_id, session_type, level)
     schedule_notes: list[str] = []
     if "schedule_0_title" in form:
         # Rebuild the weekly plan from the form; invalid fields keep
@@ -2812,7 +2822,7 @@ async def save_settings(request: Request, background: BackgroundTasks):
     # the level fields above (which hold the old levels) are applied.
     new_kg = exercise_library.equipment_for(conn, user_id).get("kettlebell_kg")
     lowered = training.lower_levels_for_heavier_bell(conn, user_id, old_kg, new_kg)
-    notes = list(schedule_notes)
+    notes = refused + schedule_notes
     if lowered:
         notes.append(f"Kettlebell passee a {new_kg:g} kg : niveaux ajustes ("
                      + ", ".join(f"{training.SESSION_LABEL_FR[t].lower()} {a} -> {b}"
