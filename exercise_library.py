@@ -136,6 +136,46 @@ LADDERS = {
                 "des chevilles.", ("SQUAT", "BODY_WEIGHT_WALL_SQUAT"))],
         ],
     },
+    # The single-leg pair: the Thursday leg day with a kettlebell trades
+    # the wall sit and the calf raises for them (training.
+    # lower_body_values). Without a load they are kept for the swaps.
+    "split_squat_per_leg": {
+        "unit": "reps", "range": (6, 12),
+        "muscles": {"quads": 1.0, "glutes": 1.0, "hamstrings": 0.3},
+        "rungs": [
+            [_v("supported_split_squat", "fente bulgare avec appui",
+                "Dos du pied arrière posé sur une chaise, une main sur un mur. "
+                "Descends droit, genou arrière vers le sol, puis pousse dans "
+                "le talon avant.", ("SQUAT", "ELEVATED_SINGLE_LEG_SQUAT"))],
+            [_v("bw_split_squat", "fente bulgare sans appui",
+                "Pied arrière sur une chaise, mains sur les hanches. Descends "
+                "en 3 s, genou avant dans l'axe du pied, buste un peu penché.",
+                ("SQUAT", "ELEVATED_SINGLE_LEG_SQUAT"))],
+            [_v("pause_split_squat", "fente bulgare pause 2 s",
+                "La fente bulgare, 2 s tenues en bas sans poser le genou, puis "
+                "remonte fort.", ("SQUAT", "ELEVATED_SINGLE_LEG_SQUAT"))],
+        ],
+    },
+    "single_leg_deadlift_per_leg": {
+        "unit": "reps", "range": (6, 12),
+        "muscles": {"hamstrings": 1.0, "glutes": 1.0, "lower_back": 0.4,
+                    "abs": 0.3},
+        "rungs": [
+            [_v("supported_single_leg_deadlift",
+                "souleve de terre sur une jambe avec appui",
+                "Bout des doigts sur un mur. Sur une jambe, genou un peu plié, "
+                "penche le buste en reculant l'autre jambe tendue, dos plat, "
+                "jusqu'à sentir l'arrière de la cuisse, puis remonte en serrant "
+                "la fesse.", ("DEADLIFT", ""))],
+            [_v("single_leg_deadlift", "souleve de terre sur une jambe",
+                "Le même sans appui : bassin face au sol, le corps fait une "
+                "planche qui bascule autour de la hanche.", ("DEADLIFT", ""))],
+            [_v("pause_single_leg_deadlift",
+                "souleve de terre sur une jambe pause 2 s",
+                "Tiens 2 s en bas, buste à l'horizontale, sans tourner le "
+                "bassin, puis remonte.", ("DEADLIFT", ""))],
+        ],
+    },
     "calf_raises": {
         "unit": "reps", "range": (15, 25), "muscles": {"calves": 1.0},
         "rungs": [
@@ -579,6 +619,48 @@ KETTLEBELL_LADDERS = {
             [_v("single_arm_swing", "swing a une main",
                 "Comme le swing, une main a la fois ; change a chaque "
                 "serie.", ("HIP_SWING", "SINGLE_ARM_KETTLEBELL_SWING"))],
+        ],
+    },
+    "split_squat_per_leg": {
+        "unit": "reps", "range": (6, 12),
+        "muscles": {"quads": 1.0, "glutes": 1.0, "hamstrings": 0.3},
+        "rungs": [
+            [_v("kb_supported_split_squat", "fente bulgare kettlebell avec appui",
+                "Pied arrière sur une chaise, kettlebell dans la main du côté de "
+                "la jambe arrière, l'autre main sur un mur. Descends en 3 s, "
+                "genou arrière vers le sol, pousse dans le talon avant.",
+                ("LUNGE", "DUMBBELL_BULGARIAN_SPLIT_SQUAT"))],
+            [_v("goblet_split_squat", "fente bulgare goblet",
+                "Kettlebell tenue contre la poitrine, pied arrière sur une "
+                "chaise. Descends en 3 s, buste droit, remonte par le talon "
+                "avant.", ("LUNGE", "DUMBBELL_BULGARIAN_SPLIT_SQUAT"))],
+            [_v("pause_goblet_split_squat", "fente bulgare goblet pause 2 s",
+                "La fente bulgare goblet, 2 s tenues en bas sans poser le "
+                "genou, puis remonte fort.",
+                ("LUNGE", "DUMBBELL_BULGARIAN_SPLIT_SQUAT"))],
+        ],
+    },
+    "single_leg_deadlift_per_leg": {
+        "unit": "reps", "range": (6, 12),
+        "muscles": {"hamstrings": 1.0, "glutes": 1.0, "lower_back": 0.4,
+                    "abs": 0.3},
+        "rungs": [
+            [_v("kb_supported_single_leg_deadlift",
+                "souleve de terre sur une jambe avec appui",
+                "Kettlebell dans la main opposée à la jambe d'appui, l'autre "
+                "main sur un mur. Genou un peu plié, penche le buste en "
+                "reculant l'autre jambe tendue, dos plat, la cloche descend le "
+                "long du tibia ; remonte en serrant la fesse.",
+                ("DEADLIFT", "SINGLE_LEG_ROMANIAN_DEADLIFT_WITH_DUMBBELL"))],
+            [_v("kb_single_leg_deadlift", "souleve de terre sur une jambe",
+                "Le même sans appui : bassin face au sol, la cloche reste "
+                "près de la jambe.",
+                ("DEADLIFT", "SINGLE_LEG_ROMANIAN_DEADLIFT_WITH_DUMBBELL"))],
+            [_v("kb_pause_single_leg_deadlift",
+                "souleve de terre sur une jambe pause 2 s",
+                "Tiens 2 s en bas, buste à l'horizontale, sans tourner le "
+                "bassin, puis remonte.",
+                ("DEADLIFT", "SINGLE_LEG_ROMANIAN_DEADLIFT_WITH_DUMBBELL"))],
         ],
     },
     "dips": {

@@ -1670,13 +1670,21 @@ def lower_body_values(
     date: Optional[str] = None,
     equipment: Optional[dict] = None,
 ) -> dict:
-    """Level -> lower-body bodyweight circuit values."""
+    """Level -> lower-body circuit values.
+
+    With a kettlebell, the wall sit and the calf raises give way to the
+    single-leg pair (Bulgarian split squat, single-leg deadlift): with
+    one light bell, working one leg at a time is what keeps the legs
+    challenged, and the calves already climb on the inclined walk."""
     rounds = 3 if level <= 3 else 4 if level <= 7 else 5
+    loaded = bool(equipment and equipment.get("kettlebell_kg"))
+    middle = ({"split_squat_per_leg": 6 + level,
+               "single_leg_deadlift_per_leg": 6 + level} if loaded else
+              {"wall_sit_sec": 30 + level * 4, "calf_raises": 15 + level})
     return _laddered({
         "squats": 12 + level,
         "lunges_per_leg": 10 + level,
-        "wall_sit_sec": 30 + level * 4,
-        "calf_raises": 15 + level,
+        **middle,
         "glute_bridge": 15 + level,
         "rounds": rounds,
         "duration_min": _circuit_duration_min(rounds, cap_min),
@@ -2632,6 +2640,18 @@ if __name__ == "__main__":
     )
     assert "rowing kettlebell a deux mains (16 kg) 8" in kb_text, kb_text
     assert "developpe au sol, 1 bras (16 kg) 6/bras" in kb_text, kb_text
+
+    # With a kettlebell, the leg day trades the wall sit and the calf
+    # raises for the single-leg pair; without one it keeps them.
+    kb_legs = lower_body_values(4, equipment={"kettlebell_kg": 8})
+    assert "wall_sit_sec" not in kb_legs and "calf_raises" not in kb_legs, kb_legs
+    assert kb_legs["split_squat_per_leg"] == 6, kb_legs
+    assert kb_legs["variants"]["split_squat_per_leg"]["key"] == "goblet_split_squat"
+    assert kb_legs["variants"]["single_leg_deadlift_per_leg"]["name"].endswith("(8 kg)")
+    assert "fente bulgare goblet (8 kg) 6/jambe" in format_description_fr(
+        "lower_body", 4, kb_legs, "green")
+    bw_legs = lower_body_values(4)
+    assert "wall_sit_sec" in bw_legs and "split_squat_per_leg" not in bw_legs
 
     # The walk: faster to level 4, then steeper a point a level up to
     # the treadmill's top, then faster again; 2 min longer a level from

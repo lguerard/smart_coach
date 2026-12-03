@@ -95,6 +95,8 @@ SLEEP_LEVEL_TO_HC_STAGE = {0: 5, 1: 4, 2: 6, 3: 1}
 _EXERCISE_LABEL_FR = {
     "squats": "squats", "lunges_per_leg": "fentes avant/jambe",
     "wall_sit_sec": "chaise contre mur", "calf_raises": "mollets debout",
+    "split_squat_per_leg": "fente bulgare/jambe",
+    "single_leg_deadlift_per_leg": "souleve de terre 1 jambe/jambe",
     "glute_bridge": "pont fessier", "pushups": "pompes", "dips": "dips",
     "superman": "superman", "plank_sec": "planche",
     "reverse_lunges_per_leg": "fentes arriere/jambe",
@@ -119,6 +121,8 @@ _EXERCISE_CATALOG = {
     "reverse_lunges_per_leg": ("LUNGE", ""),
     "wall_sit_sec": ("SQUAT", "BODY_WEIGHT_WALL_SQUAT"),
     "calf_raises": ("CALF_RAISE", "STANDING_CALF_RAISE"),
+    "split_squat_per_leg": ("SQUAT", "ELEVATED_SINGLE_LEG_SQUAT"),
+    "single_leg_deadlift_per_leg": ("DEADLIFT", ""),
     "glute_bridge": ("HIP_RAISE", "HIP_RAISE"),
     "pushups": ("PUSH_UP", "PUSH_UP"),
     "dips": ("TRICEPS_EXTENSION", "BODY_WEIGHT_DIP"),
