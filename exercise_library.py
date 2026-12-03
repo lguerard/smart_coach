@@ -580,7 +580,13 @@ KETTLEBELL_LADDERS = {
             [_v("goblet_squat", "goblet squat",
                 "Kettlebell tenue contre la poitrine, coudes entre les "
                 "genoux en bas.", ("SQUAT", "GOBLET_SQUAT"),
-                dataset="0534")],
+                dataset="0534"),
+             _v("sumo_goblet_squat", "goblet squat sumo",
+                "Pieds très écartés, pointes vers l'extérieur, kettlebell "
+                "tenue bras tendus entre les jambes ; descends buste droit, "
+                "genoux dans l'axe des pieds.",
+                ("SQUAT", "WIDE_STANCE_GOBLET_SQUAT"),
+                muscles={"quads": 0.8, "glutes": 1.0, "abs": 0.3})],
             [_v("pause_goblet_squat", "goblet squat pause 2 s",
                 "Tiens 2 s en bas, buste droit, puis remonte.",
                 ("SQUAT", "GOBLET_SQUAT"))],
@@ -590,28 +596,45 @@ KETTLEBELL_LADDERS = {
                 ("SQUAT", "KETTLEBELL_SQUAT"), dataset="0533")],
         ],
     },
+    # Sideways on purpose: the leg day already goes forward and back
+    # (goblet squat, Bulgarian split squat); a lunge to the side works the
+    # inner thighs and the glutes' sides the rest of the week never does.
     "lunges_per_leg": {
         "unit": "reps", "range": (6, 12),
-        "muscles": {"quads": 1.0, "glutes": 1.0, "hamstrings": 0.4},
+        "muscles": {"glutes": 1.0, "quads": 0.8, "hamstrings": 0.3},
         "rungs": [
-            [_v("goblet_reverse_lunge", "fente arriere goblet",
-                "Kettlebell contre la poitrine, recule une jambe.",
-                ("LUNGE", ""))],
-            [_v("goblet_forward_lunge", "fente avant goblet",
-                "Kettlebell contre la poitrine, grand pas en avant.",
-                ("LUNGE", "LUNGE"))],
-            [_v("lunge_pass_through", "fente avec passage sous la jambe",
-                "En bas de chaque fente, passe la kettlebell sous la "
-                "cuisse avant.", ("LUNGE", ""), dataset="0536")],
+            [_v("goblet_side_lunge", "fente laterale goblet",
+                "Kettlebell contre la poitrine. Grand pas sur le côté, fesses "
+                "en arrière sur la jambe qui plie, l'autre jambe tendue, pieds "
+                "à plat ; pousse pour revenir au centre.",
+                ("LUNGE", "DUMBBELL_SIDE_LUNGE"))],
+            [_v("goblet_curtsy_lunge", "fente croisee goblet",
+                "Kettlebell contre la poitrine. Recule une jambe en diagonale "
+                "derrière l'autre, comme une révérence, genou avant dans l'axe "
+                "du pied ; remonte par le talon avant.",
+                ("LUNGE", "WEIGHTED_CURTSY_LUNGE")),
+             _v("pause_goblet_side_lunge", "fente laterale goblet pause 2 s",
+                "La fente latérale goblet, 2 s tenues en bas, puis remonte "
+                "fort.", ("LUNGE", "DUMBBELL_SIDE_LUNGE"))],
+            [_v("goblet_side_curtsy_lunge", "fente laterale + croisee goblet",
+                "Kettlebell contre la poitrine : une fente latérale, retour au "
+                "centre, puis une fente croisée de la même jambe ; les deux "
+                "comptent pour une répétition.",
+                ("LUNGE", "WEIGHTED_SIDE_AND_CROSSOVER_LUNGE"))],
         ],
     },
     "glute_bridge": {
         "unit": "reps", "range": (10, 20),
         "muscles": {"glutes": 1.0, "hamstrings": 1.0, "lower_back": 0.7},
         "rungs": [
-            [_v("kb_deadlift", "souleve de terre kettlebell",
-                "Kettlebell entre les pieds, fesses en arriere, dos plat, "
-                "pousse le sol.", ("DEADLIFT", "KETTLEBELL_SUMO_DEADLIFT"))],
+            # A bridge first, not a deadlift: the single-leg deadlift
+            # already teaches the hinge on the same day.
+            [_v("kb_hip_bridge", "pont fessier kettlebell",
+                "Allongé sur le dos, genoux pliés, la kettlebell posée sur le "
+                "bassin, tenue à deux mains. Monte le bassin en serrant les "
+                "fesses, tiens 1 s en haut, redescends lentement.",
+                ("HIP_RAISE", "WEIGHTED_HIP_RAISE"),
+                muscles={"glutes": 1.0, "hamstrings": 0.6, "lower_back": 0.2})],
             [_v("kb_swing", "swing kettlebell",
                 "Le mouvement part des hanches, pas des bras : la cloche "
                 "monte a hauteur de poitrine.",

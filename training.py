@@ -2650,6 +2650,13 @@ if __name__ == "__main__":
     assert kb_legs["variants"]["single_leg_deadlift_per_leg"]["name"].endswith("(8 kg)")
     assert "fente bulgare goblet (8 kg) 6/jambe" in format_description_fr(
         "lower_body", 4, kb_legs, "green")
+    # Five different movements, not the same one twice: the lunge goes
+    # sideways and the bridge stands in for a second deadlift.
+    first_rung = lower_body_values(0, equipment={"kettlebell_kg": 8})["variants"]
+    keys = [v["key"] for v in first_rung.values()]
+    assert keys[1:] == ["goblet_side_lunge", "kb_supported_split_squat",
+                        "kb_supported_single_leg_deadlift", "kb_hip_bridge"], keys
+    assert len({tuple(v["garmin"]) for v in first_rung.values()}) == 5, first_rung
     bw_legs = lower_body_values(4)
     assert "wall_sit_sec" in bw_legs and "split_squat_per_leg" not in bw_legs
 
