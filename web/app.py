@@ -1730,6 +1730,11 @@ def progress_page(request: Request) -> HTMLResponse:
             "weight_labels": [r["local_date"] for r in weight_series],
             "weight_values": [round(r["kg"], 1) for r in weight_series],
             "calorie_labels": [r["date"] for r in calorie_series],
+            # The deficit the goal asks for, drawn across the balance.
+            "planned_balance": round(
+                (settings_check._number(db.get_setting(
+                    conn, user_id, "weekly_weight_change_kg") or "0") or 0)
+                * progress.KCAL_PER_KG_BODY_MASS / 7),
             "calorie_values": [r["balance_kcal"] for r in calorie_series],
             "protein_labels": [r["local_date"] for r in protein_series],
             "protein_values": [

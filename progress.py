@@ -182,33 +182,50 @@ def _burn_for_date(
     conn: sqlite3.Connection, user_id: int, date: str,
     weight_kg: Optional[float],
 ) -> float:
-    """Best available total burn (kcal) for a single day.
+    """A day's expenditure, the workouts left out, on the same base as
+    the calorie target (``tdee_method``).
 
-    Prefers the device's own total_calories_burned reading (already
-    BMR + activity, no double-counting); falls back to
-    active_calories + a BMR estimate when the device doesn't report a
-    TDEE directly.
+    The balance used the watch's whole day, workouts included: the watch
+    counts them high, and a weight flat for three months sat under a
+    chart green nearly every day. Now the day is what the target is
+    built on: the watch's total less the workouts' own calories
+    (``montre``), the basal rate plus the active calories outside the
+    workouts (``bmr_actif``), or the formula (``formule``, the same
+    every day).
 
     Parameters:
         conn (sqlite3.Connection): smart_coach db connection.
         user_id (int): Owning user.
         date (str): ISO local date.
-        weight_kg (float | None): For the BMR fallback formula.
+        weight_kg (float | None): For the basal-rate formula.
 
     Returns:
-        float: Total burn estimate (0 if nothing is available at all).
+        float: kcal (0 if nothing is available at all).
     """
+    method = tdee_method(conn, user_id)
+    if method == "formule" and weight_kg:
+        formula = formula_tdee(conn, user_id, weight_kg)
+        if formula is not None:
+            return formula
+    workouts = exercise_kcal_per_day(conn, user_id, date, date)
     total = conn.execute(
         "SELECT SUM(kcal) AS total FROM total_calories_burned WHERE "
         "user_id = ? AND local_date = ?", (user_id, date),
-    ).fetchone()["total"]
+    ).fetchone()["total"] if method == "montre" else None
     if total is not None:
-        return total
+        return max(0.0, total - workouts)
     active = conn.execute(
         "SELECT SUM(kcal) AS total FROM active_calories WHERE user_id = ? "
         "AND local_date = ?", (user_id, date),
     ).fetchone()["total"] or 0
-    return active + (bmr_for_date(conn, user_id, date, weight_kg) or 0)
+    manual = (db.get_setting(conn, user_id, "bmr_manual_kcal") or "").strip()
+    try:
+        bmr = float(manual) if manual else None
+    except ValueError:
+        bmr = None
+    if bmr is None:
+        bmr = bmr_for_date(conn, user_id, date, weight_kg) or 0
+    return bmr + max(0.0, active - workouts)
 
 
 def daily_calorie_balance(
@@ -250,6 +267,11 @@ def daily_calorie_balance(
         # as a deficit nobody made.
         if intake is not None and intake >= OBSERVED_MIN_DAY_KCAL:
             burn = _burn_for_date(conn, user_id, date, weight_kg)
+            if burn <= 0:
+                # Nothing to measure the day against (no watch, no basal
+                # rate): not a 2,000-kcal surplus.
+                day += dt.timedelta(days=1)
+                continue
             series.append(
                 {"date": date, "balance_kcal": round(intake - burn)}
             )
@@ -2448,5 +2470,31 @@ if __name__ == "__main__":
     rhigh = recalibration_check(conn, real, rwhen)
     assert rhigh["flagged"] is True, rhigh
     assert rhigh["suggested_daily_calorie_adjustment_kcal"] == 1858 - 2100, rhigh
+
+    # The balance leaves the workouts out, like the target: a 2600-kcal
+    # day on the watch with a 500-kcal session counts 2100.
+    gym = db.create_user(conn, "gym", "pw-123456")
+    conn.execute("INSERT INTO total_calories_burned VALUES ('g-t', ?, "
+                 "'2026-12-01T00:00:00+00:00', '2026-12-01T23:59:00+00:00', "
+                 "'2026-12-01', 2600)", (gym,))
+    conn.execute("INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, "
+                 "local_date, title) VALUES ('g-e', ?, '2026-12-01T18:00:00+00:00', "
+                 "'2026-12-01T19:00:00+00:00', '2026-12-01', 'Muscu')", (gym,))
+    conn.execute("INSERT INTO active_calories VALUES ('g-a', ?, "
+                 "'2026-12-01T18:00:00+00:00', '2026-12-01T19:00:00+00:00', "
+                 "'2026-12-01', 500)", (gym,))
+    conn.execute("INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, local_date, "
+                 "meal_type, calories, protein_g) VALUES ('g-n', ?, 'x', 'x', "
+                 "'2026-12-01', 1, 2000, 120)", (gym,))
+    conn.commit()
+    assert _burn_for_date(conn, gym, "2026-12-01", 90.0) == 2100
+    assert daily_calorie_balance(conn, gym, "2026-12-01", 1) == [
+        {"date": "2026-12-01", "balance_kcal": -100}]
+    # The formula base is the same every day, watch or not.
+    for key, value in (("height_cm", "180"), ("age_years", "40"), ("sex", "M"),
+                       ("tdee_method", "formule"), ("activity_factor", "1.3")):
+        db.set_setting(conn, gym, key, value)
+    assert _burn_for_date(conn, gym, "2026-12-01", 90.0) == round(
+        (10 * 90 + 6.25 * 180 - 5 * 40 + 5) * 1.3, 6)
 
     print("progress.py: all checks passed")

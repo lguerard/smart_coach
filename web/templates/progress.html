@@ -213,14 +213,14 @@
     {{ sparkline(weight_values[-28:]) if weight_values is defined else '' }}
   </div>
   <div class="card p-4 big-stat has-pop" tabindex="0" style="--metric-color: var(--orange);">
-    <div class="pop left" role="tooltip">Ce que tu as mangé moins ce que la montre dit que tu as dépensé (séances comprises), en moyenne par jour noté. Négatif = déficit.<br>La montre compte souvent large : la ligne « selon ta balance » est le déficit que ton poids montre vraiment.<br><span style="color: var(--muted);">La courbe : la balance de chaque jour.</span></div>
+    <div class="pop left" role="tooltip">Ce que tu as mangé moins ta dépense sans le sport (la même base que ton objectif calories), en moyenne par jour noté. Négatif = déficit.<br>La ligne « selon ta balance » est le déficit que ton poids montre vraiment.<br><span style="color: var(--muted);">La courbe : la balance de chaque jour.</span></div>
     <p class="caption">Balance calorique (7j)</p>
     {% if bundle.calorie_balance_7d %}
     <p class="text-2xl font-semibold mt-1 big-num">
       {{ '%+d'|format(bundle.calorie_balance_7d.avg_balance_kcal) }} kcal/j
     </p>
     <p class="text-xs mt-0.5" style="color: var(--muted);">
-      selon la montre · {{ bundle.calorie_balance_7d.days_logged }} jour{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }} noté{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }}
+      hors sport · {{ bundle.calorie_balance_7d.days_logged }} jour{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }} noté{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }}
     </p>
     {% if observed %}
     <p class="text-xs mt-0.5" style="color: var(--text-secondary);">
@@ -277,8 +277,29 @@
 </div>
 
 <div class="card p-4">
-  <h2 class="font-semibold text-sm mb-3">Balance calorique -- 30 jours</h2>
+  <h2 class="font-semibold text-sm">Balance calorique -- 30 jours</h2>
+  <p class="text-xs mt-0.5 mb-3" style="color: var(--muted);">
+    Ce que tu as noté moins ta dépense <strong>sans le sport</strong>, sur la même base que ton
+    objectif calories{% if planned_balance < 0 %} ; la ligne : le déficit visé ({{ planned_balance }} kcal par jour){% endif %}.
+  </p>
   <div style="height: 220px;"><canvas id="calorieChart"></canvas></div>
+  {# The check that explains a flat weight: what the scale says the day
+     costs, against the estimate the bars use. #}
+  {% if observed and targets.tdee_estimate_kcal %}
+  {% set gap = targets.tdee_estimate_kcal - observed.tdee_kcal %}
+  <p class="text-xs mt-3" style="color: var(--text-secondary);">
+    Contrôle par la balance : sur 4 semaines tu as noté {{ observed.intake_kcal }} kcal par jour et ton
+    poids a bougé de {{ '%+.2f'|format(observed.weekly_kg) }} kg par semaine. Ton corps dépense donc environ
+    <strong>{{ observed.tdee_kcal }} kcal</strong> par jour, tels que tu notes,
+    {% if gap > 150 %}soit <strong>{{ gap }} kcal de moins</strong> que l'estimation ({{ targets.tdee_estimate_kcal }}).
+    Les barres vertes surestiment donc ton déficit d'autant : soit le journal oublie environ {{ gap }} kcal
+    par jour (huile, sauces, boissons, grignotages, jours non notés en entier), soit la montre compte
+    large, le plus souvent un peu des deux.
+    {% elif gap < -150 %}soit {{ -gap }} kcal de plus que l'estimation ({{ targets.tdee_estimate_kcal }}) :
+    ton vrai déficit est plus grand que ce que montrent les barres.
+    {% else %}proche de l'estimation ({{ targets.tdee_estimate_kcal }}) : les barres sont fiables.{% endif %}
+  </p>
+  {% endif %}
 </div>
 
 <div class="card p-4">
@@ -461,13 +482,16 @@ new Chart(document.getElementById('weightChart'), {
 });
 
 const calorieValues = {{ calorie_values|tojson }};
+const plannedBalance = {{ planned_balance|default(0)|tojson }};
 new Chart(document.getElementById('calorieChart'), {
   type: 'bar',
   data: { labels: {{ calorie_labels|tojson }}, datasets: [{
     data: calorieValues,
     backgroundColor: calorieValues.map(v => v <= 0 ? good : critical),
     borderRadius: 4, maxBarThickness: 14,
-  }]},
+  }, ...(plannedBalance < 0 ? [{ type: 'line', label: 'Visé',
+      data: calorieValues.map(() => plannedBalance), borderColor: muted,
+      borderWidth: 1, borderDash: [4,4], pointRadius: 0 }] : [])]},
   options: { plugins: { legend: { display: false } },
     scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
               y: { grid: { color: grid } } } },
