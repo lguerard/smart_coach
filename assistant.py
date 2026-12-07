@@ -1411,6 +1411,13 @@ def tool_progres(conn, ctx, args) -> dict:
                                **({"objectif_g": round(target)} if target else {})}
     if not out:
         out["note"] = "pas encore assez de mesures pour une tendance"
+    # A cut whose weight does not move: the reasons, ranked (the page's
+    # "Pourquoi ton poids ne bouge pas").
+    import weight_stall
+
+    stall = weight_stall.diagnose(conn, ctx["user_id"], ctx["today"])
+    if stall:
+        out["poids_qui_ne_bouge_pas"] = stall
     return out
 
 

@@ -60,6 +60,7 @@ import missed_sessions
 import sent_log
 import session_history
 import settings_check
+import weight_stall
 import sleep_analysis
 import sleep_feedback
 import quick_links
@@ -1720,6 +1721,7 @@ def progress_page(request: Request) -> HTMLResponse:
             "bundle": bundle,
             "targets": progress.macro_targets(conn, user_id, date),
             "observed": progress.observed_tdee(conn, user_id, date),
+            "stall": weight_stall.diagnose(conn, user_id, date),
             "by_method": progress.target_by_method(conn, user_id, date),
             "level_history": level_history,
             "history_types": history_types,

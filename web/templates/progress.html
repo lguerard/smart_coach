@@ -8,8 +8,51 @@
 </div>
 {% endif %}
 
+{# A cut whose weight does not move: why, from the data, ranked. It
+   says what the recalibration banner would, so that one stays hidden. #}
+{% if stall %}
+<section class="card p-5" style="border-color: var(--warning);">
+  <h2 class="font-semibold">Pourquoi ton poids ne bouge pas</h2>
+  <p class="text-sm mt-1" style="color: var(--text-secondary);">
+    Sur 4 semaines : <strong>{{ '%+.2f'|format(stall.weekly_kg) }} kg par semaine</strong>, pour un objectif de
+    {{ '%+.2f'|format(stall.goal_kg) }}.
+    {% if stall.few_weigh_ins %}<span style="color: var(--muted);">Seulement {{ stall.weigh_days }} pesées : pèse-toi chaque matin, le constat sera plus sûr.</span>{% endif %}
+  </p>
+  {% if stall.observed %}
+  <div class="rounded-lg p-3 mt-3 text-sm" style="background: var(--surface-2);">
+    <p>Tu notes en moyenne <strong>{{ stall.observed.intake_kcal }} kcal</strong> par jour et ton poids bouge de
+      {{ '%+.2f'|format(stall.observed.weekly_kg) }} kg par semaine : ton corps dépense donc environ
+      <strong>{{ stall.observed.tdee_kcal }} kcal</strong> par jour, <em>tels que tu notes</em>.</p>
+    <p class="mt-1.5">Pour perdre {{ '%g'|format(-stall.goal_kg) }} kg par semaine, vise
+      <strong style="color: var(--accent-text);">{{ stall.logged_target_kcal }} kcal notées par jour</strong> en moyenne
+      ({{ stall.observed.tdee_kcal }} − {{ stall.deficit_kcal }}).
+      Ce chiffre marche même si le journal ou la montre se trompent, tant que tu notes de la même façon.
+      {% if targets.calorie_target_kcal and stall.logged_target_kcal < targets.calorie_target_kcal - 50 %}Ton objectif actuel ({{ targets.calorie_target_kcal }}) est trop haut d'autant.{% endif %}</p>
+  </div>
+  {% endif %}
+  {% if stall.reasons %}
+  <p class="caption mt-4">Les raisons, de la plus probable à la moins probable</p>
+  <ol class="mt-2 space-y-3">
+    {% for r in stall.reasons %}
+    <li class="flex gap-3">
+      <span class="num font-semibold shrink-0 self-start w-6 h-6 rounded-full grid place-items-center text-xs" style="background: {{ 'var(--good)' if r.good else 'var(--surface-2)' }}; color: {{ 'var(--surface-1-solid)' if r.good else 'var(--text-primary)' }};">{{ loop.index }}</span>
+      <div class="min-w-0">
+        <p class="text-sm font-medium">{{ r.title }}{% if not r.good and r.kcal %} <span class="text-xs font-normal num" style="color: var(--muted);">· ≈ {{ r.kcal }} kcal par jour</span>{% endif %}</p>
+        <p class="text-xs mt-0.5" style="color: var(--text-secondary);">{{ r.evidence }}</p>
+        <p class="text-xs mt-0.5"><span style="color: var(--accent-text);">À faire :</span> {{ r.action }}</p>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="text-sm mt-3" style="color: var(--text-secondary);">Rien d'autre ne ressort des données : le journal est régulier et sous l'objectif. L'écart vient alors de ce qui n'y apparaît pas (quantités estimées à l'œil, huile, boissons) : deux semaines à tout peser le diront.</p>
+  {% endif %}
+  <p class="text-[11px] mt-3" style="color: var(--muted);">Les kcal par raison sont des estimations pour les classer, pas des mesures. Ce sont des pistes sur l'alimentation, le mouvement et le sommeil ; si le poids ne bouge pas malgré tout, un avis médical a du sens.</p>
+</section>
+{% endif %}
+
 {% set recal = bundle.recalibration %}
-{% if recal.flagged or recal.cause == 'intake' %}
+{% if not stall and (recal.flagged or recal.cause == 'intake') %}
 <div class="card p-4" style="border-color: var(--accent-text);">
   <p class="text-sm font-medium" style="color: var(--accent-text);">
     Rythme réel {{ '%+.2f'|format(recal.actual_weekly_kg) }} kg/sem pour un objectif de
