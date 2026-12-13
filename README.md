@@ -62,3 +62,8 @@ calendar and notifications.
 
 Setup, architecture and operations live in the
 [technical guide](docs/TECHNICAL.md).
+
+## License
+
+[MIT](LICENSE). The two data files in `library/` come from
+third-party MIT-licensed projects: see [library/NOTICE.md](library/NOTICE.md).
