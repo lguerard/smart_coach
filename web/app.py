@@ -16,12 +16,15 @@ path except /login and /static behind having a valid session.
 
 import datetime as dt
 import hashlib
+import itertools
 import json
 import math
 import os
 import re
 import secrets
 import sqlite3
+import subprocess
+import sys
 from urllib.parse import urlencode
 import time
 import urllib.parse
@@ -49,9 +52,12 @@ import achievements
 import assistant
 import body
 import bonus
+import correlations
 import custom_moves
 import day_actions
+import doctor
 import done_sessions
+import life_modes
 import meals
 import meds
 import mfp_goals
@@ -60,12 +66,15 @@ import missed_sessions
 import sent_log
 import session_history
 import settings_check
+import social
+import weekly_review
 import weight_stall
 import sleep_analysis
 import sleep_feedback
 import quick_links
 import waist
 import watch_sync
+import workout_logs
 import bodymap
 import coach_payload
 import db
@@ -86,7 +95,12 @@ from web.move_art import for_variant as move_art
 APP_DIR = Path(__file__).parent
 app = FastAPI(title="smart_coach")
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
-ACCENTS = ("teal", "blue")
+ACCENTS = ("teal", "blue", "coral")
+ACCENT_META = (
+    ("teal", "Émeraude", "--teal-fill"),
+    ("blue", "Cobalt", "--brand-blue-fill"),
+    ("coral", "Corail", "--coral-fill"),
+)
 
 
 # Every page in the menu: (path, icon, label). Settings > Modules hides
@@ -94,25 +108,129 @@ ACCENTS = ("teal", "blue")
 # menu, nothing deleted, the address still opens the page.
 NAV = (
     ("/", "sun", "Aujourd'hui"),
-    ("/progress", "trending-up", "Progrès"),
-    ("/trends", "activity", "Tendances"),
-    ("/sommeil", "moon", "Sommeil"),
-    ("/messages", "message", "Messages"),
-    ("/sessions", "dumbbell", "Séances"),
     ("/programme", "kettlebell", "Programme"),
-    ("/repas", "flame", "Repas"),
-    ("/medicaments", "pill", "Médicaments"),
-    ("/data", "database", "Données"),
-    ("/achievements", "trophy", "Trophées"),
+    ("/sessions", "calendar", "Journal"),
+    ("/muscles", "activity", "Muscles & Charge"),
+    ("/repas", "camera", "Repas"),
+    ("/progress", "trending-up", "Poids & Bilan"),
     ("/body", "lock", "Corps"),
+    ("/sommeil", "moon", "Sommeil"),
+    ("/trends", "heart-pulse", "Biométrie"),
+    ("/bilan", "bar-chart", "Bilan hebdo"),
+    ("/medicaments", "pill", "Médicaments"),
+    ("/achievements", "trophy", "Trophées"),
+    ("/messages", "mail", "Messages"),
+    ("/data", "database", "Données"),
     ("/settings", "sliders", "Réglages"),
 )
 ALWAYS_SHOWN = ("/", "/settings")
+
+# Five core pillars shown in the floating dock, plus their grouped sub-tabs.
+PILLARS = (
+    {
+        "id": "today",
+        "label": "Aujourd'hui",
+        "icon": "sun",
+        "default_href": "/",
+        "paths": ("/", "/seance"),
+        "subtabs": (),
+    },
+    {
+        "id": "training",
+        "label": "Entraînement",
+        "icon": "dumbbell",
+        "default_href": "/programme",
+        "paths": ("/programme", "/sessions", "/muscles"),
+        "subtabs": (
+            ("/programme", "kettlebell", "Programme"),
+            ("/sessions", "calendar", "Journal"),
+            ("/muscles", "activity", "Muscles & Charge"),
+        ),
+    },
+    {
+        "id": "nutrition",
+        "label": "Nutrition",
+        "icon": "flame",
+        "default_href": "/repas",
+        "paths": ("/repas", "/progress", "/body"),
+        "subtabs": (
+            ("/repas", "camera", "Repas"),
+            ("/progress", "trending-up", "Poids & Bilan"),
+            ("/body", "lock", "Corps"),
+        ),
+    },
+    {
+        "id": "health",
+        "label": "Santé",
+        "icon": "heart-pulse",
+        "default_href": "/sommeil",
+        "paths": ("/sommeil", "/trends", "/bilan", "/medicaments", "/rapport-medical"),
+        "subtabs": (
+            ("/sommeil", "moon", "Sommeil"),
+            ("/trends", "activity", "Biométrie"),
+            ("/bilan", "bar-chart", "Bilan hebdo"),
+            ("/medicaments", "pill", "Médicaments"),
+        ),
+    },
+    {
+        "id": "trophies",
+        "label": "Trophées",
+        "icon": "trophy",
+        "default_href": "/achievements",
+        "paths": ("/achievements", "/achievements/history"),
+        "subtabs": (
+            ("/achievements", "trophy", "Collection"),
+            ("/achievements/history", "calendar", "Historique"),
+        ),
+    },
+)
 
 
 def hidden_pages(conn, user_id: int) -> set:
     raw = db.get_setting(conn, user_id, "hidden_pages") or ""
     return {p for p in raw.split(",") if p and p not in ALWAYS_SHOWN}
+
+
+def _top_bar_summary(conn: sqlite3.Connection, user_id: int) -> tuple[dict | None, list[dict]]:
+    """Lightweight top-bar readiness badge and recent sent coach messages."""
+    try:
+        date = today_str(conn, user_id)
+        row = conn.execute(
+            "SELECT status FROM coach_log WHERE user_id = ? AND local_date = ? "
+            "ORDER BY id DESC LIMIT 1",
+            (user_id, date),
+        ).fetchone()
+        rrow = conn.execute(
+            "SELECT score FROM garmin_training_readiness WHERE user_id = ? "
+            "AND local_date = ? ORDER BY id DESC LIMIT 1",
+            (user_id, date),
+        ).fetchone()
+        readiness = None
+        if row or rrow:
+            status = row["status"] if row else None
+            readiness = {
+                "score": rrow["score"] if rrow else None,
+                "status": status,
+                "label": training.STATUS_LABEL_FR.get(status, "") if status else "",
+                "tone": "good" if status == "green" else "warning" if status == "yellow" else "critical" if status == "red" else "muted",
+            }
+        days = sent_log.history(conn, user_id, 7, date)
+        recent = []
+        for day in days:
+            for msg in day.get("messages", []):
+                recent.append({
+                    "date": day["date"],
+                    "label": msg.get("label") or msg.get("title") or "Message",
+                    "time": msg.get("time") or "",
+                    "text": msg.get("text") or "",
+                })
+                if len(recent) >= 6:
+                    break
+            if len(recent) >= 6:
+                break
+        return readiness, recent
+    except Exception:
+        return None, []
 
 
 def _ui_context(request: Request) -> dict:
@@ -122,6 +240,7 @@ def _ui_context(request: Request) -> dict:
     the last accent the browser saw (base.html caches it locally).
     """
     accent, language, hidden = ACCENTS[0], "fr", set()
+    top_readiness, recent_messages = None, []
     user_id = request.session.get("user_id") if "session" in request.scope else None
     if user_id:
         conn = db.connect()
@@ -129,17 +248,67 @@ def _ui_context(request: Request) -> dict:
             accent = db.get_setting(conn, user_id, "accent") or accent
             language = db.get_setting(conn, user_id, "language") or language
             hidden = hidden_pages(conn, user_id)
+            top_readiness, recent_messages = _top_bar_summary(conn, user_id)
         finally:
             conn.close()
+
+    path = request.url.path
+    visible_pillars = []
+    active_pillar = None
+    active_subtabs = []
+    for p in PILLARS:
+        if p["subtabs"]:
+            subs = []
+            for href, ic, label in p["subtabs"]:
+                # /achievements/history inherits visibility of /achievements
+                gate = "/achievements" if href == "/achievements/history" else href
+                if gate not in hidden:
+                    subs.append({"href": href, "icon": ic, "label": label})
+            if not subs:
+                continue
+            item = {
+                "id": p["id"],
+                "label": p["label"],
+                "icon": p["icon"],
+                "href": subs[0]["href"],
+                "subtabs": subs,
+                "active": path in p["paths"],
+            }
+        else:
+            subs = []
+            item = {
+                "id": p["id"],
+                "label": p["label"],
+                "icon": p["icon"],
+                "href": p["default_href"],
+                "subtabs": subs,
+                "active": path in p["paths"],
+            }
+        if item["active"]:
+            active_pillar = item["id"]
+            active_subtabs = subs
+        visible_pillars.append(item)
+
     return {
         "accent": accent if accent in ACCENTS else ACCENTS[0],
+        "accents": ACCENT_META,
         "nav": [item for item in NAV if item[0] not in hidden],
-        "all_nav": NAV, "always_shown": ALWAYS_SHOWN, "hidden_pages": hidden,
+        "all_nav": NAV,
+        "always_shown": ALWAYS_SHOWN,
+        "hidden_pages": hidden,
+        "pillars": visible_pillars,
+        "active_pillar": active_pillar,
+        "active_subtabs": active_subtabs,
+        "show_messages": "/messages" not in hidden,
+        "show_data": "/data" not in hidden,
+        "top_readiness": top_readiness,
+        "recent_messages": recent_messages,
         # The chat panel (base.html -> _assistant.html): its language,
         # whether a local model is configured, and whose conversation
         # the browser keeps.
         "assistant": {
-            "enabled": assistant.enabled(), "user_id": user_id,
+            "enabled": assistant.enabled(),
+            "user_id": user_id,
             "lang": language if language in ("fr", "en") else "fr",
             "disabled_text": assistant.text(language, "disabled"),
         },
@@ -159,7 +328,16 @@ templates.env.globals.update(icon=icon, session_badge=session_badge,
 
 # /quick/: one-tap links from phone notifications, signed (quick_links)
 # instead of logged in.
-_PUBLIC_PREFIXES = ("/login", "/static", "/signup", "/passkey/login", "/quick/")
+_PUBLIC_PREFIXES = ("/login", "/static", "/sw.js", "/signup", "/passkey/login", "/quick/")
+
+
+@app.get("/sw.js")
+def service_worker() -> Response:
+    return Response(
+        (APP_DIR / "static" / "sw.js").read_text(),
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
 
 
 @app.middleware("http")
@@ -548,6 +726,43 @@ def admin_reject(user_id: int, request: Request):
     return RedirectResponse("/settings", status_code=303)
 
 
+_SYNC_PROC = None
+
+
+@app.post("/admin/doctor/run")
+async def admin_doctor_run(request: Request):
+    """Run live doctor checks (including rclone & Calendar reachability) for admins."""
+    conn = get_conn()
+    if not db.is_admin(conn, current_user_id(request)):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    checks = await run_in_threadpool(doctor.run_all_checks, False)
+    return JSONResponse({"ok": True, "checks": checks})
+
+
+@app.post("/admin/sync")
+def admin_sync(request: Request):
+    """Trigger a background ingestion pass if none is already running (admin only)."""
+    global _SYNC_PROC
+    conn = get_conn()
+    if not db.is_admin(conn, current_user_id(request)):
+        return RedirectResponse("/", status_code=303)
+    if _SYNC_PROC is not None and _SYNC_PROC.poll() is None:
+        note = "Synchronisation déjà en cours."
+    else:
+        script = APP_DIR.parent / "run_ingest.py"
+        _SYNC_PROC = subprocess.Popen(
+            [sys.executable, str(script)],
+            cwd=str(APP_DIR.parent),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        note = "Synchronisation démarrée en arrière-plan."
+    return RedirectResponse(
+        "/settings?" + urlencode({"saved": 1, "note": note}) + "#security",
+        status_code=303,
+    )
+
+
 # --- Home ---
 
 def _week_strip(conn, user_id: int, date: str, today_entry, today_tier) -> list[dict]:
@@ -673,37 +888,201 @@ TILE_INFO = {
 }
 
 
-def _spark(values: list) -> Optional[str]:
-    """SVG polyline points (100 x 28 box) for a week, gaps skipped."""
-    # Only real numbers: a missing day (None, or a template's Undefined)
-    # is a gap, never an error.
-    known = [(i, v) for i, v in enumerate(values)
+_SVG_UID = itertools.count(1)
+
+
+def _catmull_rom(pts: list[tuple[float, float]]) -> str:
+    """Smooth Catmull-Rom cubic Bezier SVG path through ``pts``."""
+    d = f"M {pts[0][0]:.1f} {pts[0][1]:.1f}"
+    n = len(pts)
+    for i in range(n - 1):
+        p0 = pts[max(0, i - 1)]
+        p1 = pts[i]
+        p2 = pts[i + 1]
+        p3 = pts[min(n - 1, i + 2)]
+        cp1x = p1[0] + (p2[0] - p0[0]) / 6
+        cp1y = p1[1] + (p2[1] - p0[1]) / 6
+        cp2x = p2[0] - (p3[0] - p1[0]) / 6
+        cp2y = p2[1] - (p3[1] - p1[1]) / 6
+        d += f" C {cp1x:.1f} {cp1y:.1f}, {cp2x:.1f} {cp2y:.1f}, {p2[0]:.1f} {p2[1]:.1f}"
+    return d
+
+
+def _spark_pts(values: list) -> list[tuple[float, float]] | None:
+    """Normalized ``(x, y)`` coordinates (100 x 28 box) skipping gaps."""
+    known = [(i, float(v)) for i, v in enumerate(values)
              if isinstance(v, (int, float)) and not isinstance(v, bool)]
-    if len(known) < 2:
+    if len(known) < 2 or len(values) < 2:
         return None
     low = min(v for _, v in known)
     high = max(v for _, v in known)
-    span = (high - low) or 1
-    step = 100 / (len(values) - 1)
-    return " ".join(f"{i * step:.1f},{26 - 24 * (v - low) / span:.1f}"
-                    for i, v in known)
+    span = (high - low) or 1.0
+    step = 100.0 / (len(values) - 1)
+    return [(i * step, 24.0 - 20.0 * (v - low) / span) for i, v in known]
+
+
+def _spark(values: list) -> Optional[str]:
+    """Polyline string kept for truthy presence check in templates."""
+    pts = _spark_pts(values)
+    if not pts:
+        return None
+    return " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
 
 
 def sparkline(values: list) -> Markup:
-    """A small line of ``values`` (oldest first) for any tile; empty
-    with fewer than two known points. Coloured by the tile's
-    ``--metric-color`` (theme.css ``.spark``)."""
-    points = _spark(list(values))
-    if not points:
+    """Smooth Catmull-Rom area sparkline (oldest first) coloured by
+    ``--metric-color``; empty with fewer than two known points."""
+    pts = _spark_pts(list(values))
+    if not pts:
         return Markup("")
-    x, y = points.split(" ")[-1].split(",")
+    gid = f"sp{next(_SVG_UID)}"
+    line_d = _catmull_rom(pts)
+    x0, x_last = pts[0][0], pts[-1][0]
+    y_last = pts[-1][1]
+    area_d = f"{line_d} L {x_last:.1f} 28 L {x0:.1f} 28 Z"
     return Markup(
-        '<svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none" '
-        f'aria-hidden="true"><polyline points="{points}"/>'
-        f'<polyline class="dot" points="{x},{y} {x},{y}"/></svg>')
+        '<svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">'
+        f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="var(--metric-color, var(--accent))" stop-opacity="0.28"/>'
+        '<stop offset="100%" stop-color="var(--metric-color, var(--accent))" stop-opacity="0"/>'
+        '</linearGradient></defs>'
+        f'<path d="{area_d}" fill="url(#{gid})"/>'
+        f'<path class="line" d="{line_d}"/>'
+        f'<circle class="dot" cx="{x_last:.1f}" cy="{y_last:.1f}" r="2.6" vector-effect="non-scaling-stroke"/>'
+        '</svg>'
+    )
 
 
-templates.env.globals["sparkline"] = sparkline
+def dial_svg(
+    pct: float,
+    value_str,
+    label_str: str = "",
+    color_var: str = "--accent",
+    size: int = 118,
+    arc_id: str = "",
+    value_id: str = "",
+    unit_id: str = "",
+) -> Markup:
+    """60-tick precision radial watch dial (V2 flagship widget)."""
+    clamped = max(0.0, min(100.0, float(pct or 0)))
+    sz = int(size)
+    cx = cy = sz / 2.0
+    r = max(12.0, sz / 2.0 - 13.0)
+    tick_r1 = r + 6.5
+    tick_r2 = r + 10.5
+    circ = 2.0 * math.pi * r
+    offset = circ * (1.0 - clamped / 100.0)
+    did = f"dl{next(_SVG_UID)}"
+    ticks = []
+    for t in range(60):
+        ang = (t / 60.0) * math.tau - math.pi / 2.0
+        major = t % 5 == 0
+        r_start = tick_r1 - (1.5 if major else 0.0)
+        x1 = cx + math.cos(ang) * r_start
+        y1 = cy + math.sin(ang) * r_start
+        x2 = cx + math.cos(ang) * tick_r2
+        y2 = cy + math.sin(ang) * tick_r2
+        opacity = "0.55" if major else "0.22"
+        width = "1.4" if major else "0.9"
+        ticks.append(
+            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+            f'stroke="var(--text-primary)" stroke-opacity="{opacity}" stroke-width="{width}" stroke-linecap="round"/>'
+        )
+    font_size = "1.85rem" if sz >= 110 else ("1.35rem" if sz >= 80 else "0.95rem")
+    stroke_w = "7" if sz >= 80 else "5"
+    val_attr = f' id="{value_id}"' if value_id else ""
+    unit_attr = f' id="{unit_id}"' if unit_id else ""
+    arc_attr = f' id="{arc_id}"' if arc_id else ""
+    lbl_html = f'<span class="caption mt-0.5"{unit_attr} style="font-size: 0.62rem;">{label_str}</span>' if (label_str or unit_id) else ""
+    return Markup(
+        f'<div class="relative inline-flex items-center justify-center shrink-0" style="width:{sz}px;height:{sz}px;">'
+        f'<svg width="{sz}" height="{sz}" viewBox="0 0 {sz} {sz}" class="overflow-visible" aria-hidden="true">'
+        f'<defs><radialGradient id="{did}" cx="50%" cy="50%" r="50%">'
+        f'<stop offset="0%" stop-color="var({color_var})" stop-opacity="0.18"/>'
+        f'<stop offset="72%" stop-color="var({color_var})" stop-opacity="0"/>'
+        '</radialGradient></defs>'
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r + 4:.1f}" fill="url(#{did})"/>'
+        + "".join(ticks)
+        + f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="none" stroke="var(--grid)" stroke-width="{stroke_w}"/>'
+        f'<circle{arc_attr} class="g-dial-arc" cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="none" stroke="var({color_var})" '
+        f'stroke-width="{stroke_w}" stroke-linecap="round" stroke-dasharray="{circ:.1f}" '
+        f'stroke-dashoffset="{offset:.1f}" transform="rotate(-90 {cx:.1f} {cy:.1f})"/>'
+        '</svg>'
+        '<div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">'
+        f'<span{val_attr} class="num font-bold leading-none" style="font-size:{font_size};color:var(--text-primary);">{value_str}</span>'
+        f'{lbl_html}</div></div>'
+    )
+
+
+_MEDAL_PALETTES = {
+    "bronze": ("#E5A464", "#945622"),
+    "silver": ("#DCE3EC", "#7C8999"),
+    "gold": ("#F8CF65", "#B98212"),
+    "platinum": ("#C7D9FF", "#7B61E0"),
+}
+
+
+def trophy_icon_name(key: str) -> str:
+    """Map any achievement key to a crisp monochrome icon from ``web.icons``."""
+    k = key or ""
+    if any(w in k for w in ("sleep", "night")):
+        return "moon"
+    if any(w in k for w in ("hrv", "rhr", "readiness", "resting")):
+        return "heart-pulse"
+    if any(w in k for w in ("protein", "nutrition", "photo_meal")):
+        return "camera"
+    if any(w in k for w in ("hydration", "water")):
+        return "droplet"
+    if any(w in k for w in ("meds_",)):
+        return "pill"
+    if any(w in k for w in ("steps", "distance", "elevation", "floors", "step_goal")):
+        return "footprints"
+    if any(w in k for w in ("weight_", "body_fat", "lean", "recomp", "weigh_in", "waist")):
+        return "scale"
+    if any(w in k for w in ("streak", "calories_burned", "flame")):
+        return "flame"
+    if any(w in k for w in ("quest_", "rater")):
+        return "target"
+    if any(w in k for w in ("level_", "_master", "training", "sessions_", "long_session", "epic_session", "early_bird", "night_owl", "weekend")):
+        return "dumbbell"
+    if "garmin:" in k:
+        return "watch"
+    if "player_level" in k:
+        return "award"
+    return "trophy"
+
+
+def medal_svg(tier: str, icon_name: str = "trophy", won: bool = True, size: int = 56) -> Markup:
+    """Brushed metallic medallion enclosing an inline SVG icon (no emoji)."""
+    c1, c2 = _MEDAL_PALETTES.get(tier or "silver", _MEDAL_PALETTES["silver"])
+    mid = f"md{next(_SVG_UID)}"
+    sz = int(size)
+    ic_sz = max(12, round(sz * 0.42))
+    opacity = "1" if won else "0.45"
+    flt = "none" if won else "grayscale(0.85)"
+    inner = icon(icon_name if icon_name in ("trophy", "moon", "heart-pulse", "camera", "droplet", "pill", "footprints", "scale", "flame", "target", "dumbbell", "watch", "award", "sparkles", "zap", "check") else "trophy", ic_sz)
+    return Markup(
+        f'<div class="relative inline-flex items-center justify-center shrink-0" '
+        f'style="width:{sz}px;height:{sz}px;opacity:{opacity};filter:{flt};">'
+        f'<svg width="{sz}" height="{sz}" viewBox="0 0 64 64" aria-hidden="true">'
+        f'<defs><linearGradient id="{mid}" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="{c1}"/><stop offset="100%" stop-color="{c2}"/>'
+        '</linearGradient></defs>'
+        f'<circle cx="32" cy="32" r="29" fill="url(#{mid})"/>'
+        '<circle cx="32" cy="32" r="24" fill="var(--surface-1-solid)" opacity="0.24"/>'
+        '<circle cx="32" cy="32" r="21" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5"/>'
+        '</svg>'
+        f'<span class="absolute inset-0 flex items-center justify-center" style="color:#FFFFFF;">{inner}</span>'
+        '</div>'
+    )
+
+
+templates.env.globals.update(
+    sparkline=sparkline,
+    dial_svg=dial_svg,
+    medal_svg=medal_svg,
+    trophy_icon_name=trophy_icon_name,
+)
 
 
 def _tile_week(conn, user_id: int, date: str, today: dict) -> dict:
@@ -750,7 +1129,7 @@ def _freshness(ran_at: Optional[str], tz) -> dict:
         when = when.replace(tzinfo=dt.timezone.utc)
     age_h = (dt.datetime.now(dt.timezone.utc) - when).total_seconds() / 3600
     return {
-        "when": when.astimezone(tz).strftime("%d/%m a %H:%M"),
+        "when": when.astimezone(tz).strftime("%d/%m à %H:%M"),
         "stale": age_h > 30,
     }
 
@@ -828,7 +1207,10 @@ def guided_session(request: Request) -> HTMLResponse:
             title = "Marche de récupération"
     if session_type:
         title = training.SESSION_LABEL_FR.get(session_type, title)
-    steps = session_steps(values or {}, title, exercise_library.equipment_for(conn, user_id))
+    equipment = exercise_library.equipment_for(conn, user_id, date)
+    steps = session_steps(values or {}, title, equipment)
+    move_keys = [s.get("art") or s.get("slot") for s in steps if s.get("kind") == "move" and (s.get("art") or s.get("slot"))]
+    last_loads = workout_logs.last_loads(conn, user_id, move_keys)
     known = done_sessions.done_on(conn, user_id, date)
     return templates.TemplateResponse(
         request, "seance.html", {
@@ -836,6 +1218,10 @@ def guided_session(request: Request) -> HTMLResponse:
             "steps": steps, "date": date,
             "minutes": (values or {}).get("duration_min"),
             "already_done": bool(known and known["session_type"] in training.SESSION_LABEL_FR),
+            "last_loads": last_loads,
+            "default_weight_kg": equipment.get("kettlebell_kg"),
+            "active_injuries": life_modes.active_injuries(conn, user_id, date),
+            "active_travel": life_modes.active_travel(conn, user_id, date),
             "arts": {art: move_art(art, 150, name) for art, name in
                      [(s["art"], s["name"]) for s in steps if s.get("art")]
                      + [(a["art"], a["name"]) for s in steps for a in s.get("alts", [])]},
@@ -845,13 +1231,43 @@ def guided_session(request: Request) -> HTMLResponse:
 
 @app.post("/seance/done")
 async def guided_session_done(request: Request):
-    """The end of the guided session: today counts as done (declared),
-    like "faite sans la montre"."""
+    """End of guided session: record done status, optional RPE, and optional load logs (form or JSON)."""
     conn = get_conn()
     user_id = current_user_id(request)
-    form = await request.form()
     date = today_str(conn, user_id)
-    session_type = str(form.get("session_type", ""))
+    is_json = "application/json" in request.headers.get("content-type", "")
+    if is_json:
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        session_type = str(payload.get("session_type") or "")
+        rpe = str(payload.get("rpe") or "")
+        raw_logs = payload.get("logs") or payload.get("logs_json") or []
+    else:
+        form = await request.form()
+        session_type = str(form.get("session_type", ""))
+        rpe = str(form.get("rpe", ""))
+        raw_logs = form.get("logs_json") or "[]"
+
+    try:
+        entries = raw_logs if isinstance(raw_logs, list) else json.loads(str(raw_logs or "[]"))
+    except ValueError:
+        entries = []
+
+    log_res = {"logged": 0, "prs": []}
+    if isinstance(entries, list) and entries:
+        log_res = workout_logs.log_sets(conn, user_id, date, session_type or None, entries)
+
+    if rpe in ("easy", "right", "hard") and session_type in training.SESSION_LABEL_FR:
+        conn.execute(
+            "INSERT INTO session_feedback (user_id, local_date, session_type, rating, created_at) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, local_date) DO UPDATE SET "
+            "rating = excluded.rating, created_at = excluded.created_at",
+            (user_id, date, session_type, rpe, dt.datetime.now(dt.timezone.utc).isoformat()),
+        )
+        conn.commit()
+
     note = "Bravo, séance terminée !"
     if session_type in training.SESSION_LABEL_FR:
         try:
@@ -859,7 +1275,146 @@ async def guided_session_done(request: Request):
             note = f"Bravo : {training.SESSION_LABEL_FR[session_type]} notée faite."
         except ValueError as error:
             note = str(error)
+    if log_res["prs"]:
+        names = ", ".join(p["move_name"] for p in log_res["prs"][:3])
+        note += f" Record personnel battu sur {names} !"
+
+    if is_json:
+        return JSONResponse({"ok": True, "note": note, **log_res})
     return RedirectResponse("/?" + urlencode({"note": note}), status_code=303)
+
+
+@app.post("/water/add")
+async def add_water_quick(request: Request):
+    """1-tap water logging from Today dashboard."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    wants_json = (
+        "application/json" in request.headers.get("accept", "")
+        or "application/json" in request.headers.get("content-type", "")
+    )
+    if "application/json" in request.headers.get("content-type", ""):
+        try:
+            body_data = await request.json()
+        except ValueError:
+            body_data = {}
+        ml_raw = body_data.get("ml", 250)
+    else:
+        form = await request.form()
+        ml_raw = form.get("ml", 250)
+    try:
+        res = meals.add_water(conn, user_id, date, int(ml_raw))
+    except (ValueError, TypeError) as error:
+        if wants_json:
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return RedirectResponse("/?" + urlencode({"note": str(error)}), status_code=303)
+    if wants_json:
+        return JSONResponse({"ok": True, **res})
+    return RedirectResponse("/?" + urlencode({"note": f"+{res['added_ml']} ml ajoutés."}), status_code=303)
+
+
+@app.post("/tags/toggle")
+async def toggle_day_tag(request: Request):
+    """1-tap daily context tag toggle from Today dashboard."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    is_json = "application/json" in request.headers.get("content-type", "")
+    if is_json:
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        tag = str(payload.get("tag") or "")
+        target_date = str(payload.get("date") or date)
+    else:
+        form = await request.form()
+        tag = str(form.get("tag") or "")
+        target_date = str(form.get("date") or date)
+    try:
+        active = life_modes.toggle_tag(conn, user_id, target_date, tag)
+    except ValueError as error:
+        if is_json or "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return RedirectResponse("/", status_code=303)
+    if is_json or "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"ok": True, "tag": tag, "active": active})
+    return RedirectResponse("/", status_code=303)
+
+
+_HOME_CARDS = ("todo", "session", "biometrics", "tags", "bottom")
+
+
+@app.post("/home/layout")
+async def save_home_layout(request: Request):
+    """Save personalized Today card order and collapsed/hidden cards."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    try:
+        payload = await request.json()
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "invalid json"}, status_code=400)
+    raw_order = [k for k in (payload.get("order") or []) if k in _HOME_CARDS]
+    for k in _HOME_CARDS:
+        if k not in raw_order:
+            raw_order.append(k)
+    hidden = [k for k in (payload.get("hidden") or []) if k in _HOME_CARDS]
+    clean = {"order": raw_order, "hidden": list(dict.fromkeys(hidden))}
+    db.set_setting(conn, user_id, "home_layout", json.dumps(clean))
+    return JSONResponse({"ok": True, **clean})
+
+
+def _muscle_map_context(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
+    """Shared per-muscle fatigue, volume, neglect figures and metadata."""
+    fatigue = muscles.muscle_fatigue(
+        conn, user_id, date, at=dt.datetime.now(dt.timezone.utc),
+    )
+    gender = bodymap.gender_for(db.get_setting(conn, user_id, "sex"))
+    recovery_fig = bodymap.recovery_figure(fatigue, gender)
+    last_worked = muscles.last_worked(conn, user_id, date)
+    volume_fig = bodymap.volume_figure(fatigue, gender)
+    neglect_fig = bodymap.neglect_figure(last_worked, date, gender)
+    top_volume = max((i["week_volume"] for i in fatigue["muscles"].values()), default=0) or 1
+    tired = [
+        {"label": muscles.MUSCLES[m], "state": info["state"],
+         "fatigue": info["fatigue"],
+         "cause": training.SESSION_LABEL_FR.get(
+             info.get("cause", ""), muscles.ACTIVITY_LABEL_FR.get(
+                 info.get("cause", ""), (info.get("cause") or "").replace("_", " "))),
+         "when": _day_word(info.get("cause_date"), date)}
+        for m, info in sorted(
+            fatigue["muscles"].items(), key=lambda kv: -kv[1]["fatigue"],
+        ) if info["state"] != "ready"
+    ]
+    muscle_info = {}
+    for m, info in fatigue["muscles"].items():
+        hours = (muscles.HALF_LIFE_H * math.log2(info["fatigue"] / muscles.RECOVERING_AT)
+                 if info["fatigue"] > muscles.RECOVERING_AT else 0)
+        muscle_info[m] = {
+            "label": muscles.MUSCLES[m], "state": info["state"],
+            "pct": min(100, round(100 * info["fatigue"] / 1.5)),
+            "cause": training.SESSION_LABEL_FR.get(
+                info.get("cause", ""), muscles.ACTIVITY_LABEL_FR.get(
+                    info.get("cause", ""), (info.get("cause") or "").replace("_", " "))),
+            "when": _day_word(info.get("cause_date"), date),
+            "ready_in": (None if not hours else
+                         f"{round(hours)} h" if hours < 36 else f"{round(hours / 24)} jours"),
+            "worked": info["week_volume"] > 0,
+            "volume_pct": round(100 * info["week_volume"] / top_volume),
+            "last": _day_word(last_worked.get(m), date),
+            "gap": ((dt.date.fromisoformat(date)
+                     - dt.date.fromisoformat(last_worked[m])).days
+                    if last_worked.get(m) else None),
+        }
+    return {
+        "fatigue": fatigue,
+        "recovery_fig": recovery_fig,
+        "volume_fig": volume_fig,
+        "neglect_fig": neglect_fig,
+        "tired": tired,
+        "muscle_info": muscle_info,
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -921,7 +1476,7 @@ def home(request: Request) -> HTMLResponse:
     tz = metrics.local_tz(conn, user_id)
     sources = [
         {"label": label, **_freshness(sync[column], tz)}
-        for label, column in (("Garmin", "garmin"), ("Telephone", "phone"))
+        for label, column in (("Garmin", "garmin"), ("Téléphone", "phone"))
     ]
     nutrition = metrics.nutrition_for_date(conn, user_id, date)
     targets = progress.macro_targets(conn, user_id, date)
@@ -933,7 +1488,7 @@ def home(request: Request) -> HTMLResponse:
         for label, actual, target, unit in (
             ("Calories", nutrition.get("calories_kcal"),
              targets.get("calorie_target_kcal"), "kcal"),
-            ("Proteines", nutrition.get("protein_g"),
+            ("Protéines", nutrition.get("protein_g"),
              targets.get("protein_target_g"), "g"),
             ("Lipides", nutrition.get("fat_g"),
              targets.get("fat_target_g"), "g"),
@@ -943,7 +1498,7 @@ def home(request: Request) -> HTMLResponse:
              targets.get("hydration_target_ml"), "ml"),
             ("Pas", wellness.get("steps_today"),
              wellness.get("step_goal"), ""),
-            ("Etages", wellness.get("floors_climbed_today"),
+            ("Étages", wellness.get("floors_climbed_today"),
              int(db.get_setting(conn, user_id, "floors_goal") or 0), ""),
         ) if target
     ]
@@ -968,59 +1523,14 @@ def home(request: Request) -> HTMLResponse:
     )
     in_deload = bool(deload_until and deload_until >= date)
     off_title = day_template["title"]
-    # Per-muscle recovery, read now (not at 07:00: the dashboard is
-    # looked at during the day, after the evening's session too).
-    fatigue = muscles.muscle_fatigue(
-        conn, user_id, date, at=dt.datetime.now(dt.timezone.utc),
-    )
-    gender = bodymap.gender_for(db.get_setting(conn, user_id, "sex"))
-    recovery_fig = bodymap.recovery_figure(fatigue, gender)
-    # The map's two other views: the week's volume, what has gone untrained.
-    last_worked = muscles.last_worked(conn, user_id, date)
-    volume_fig = bodymap.volume_figure(fatigue, gender)
-    neglect_fig = bodymap.neglect_figure(last_worked, date, gender)
-    top_volume = max((i["week_volume"] for i in fatigue["muscles"].values()), default=0) or 1
-    tired = [
-        {"label": muscles.MUSCLES[m], "state": info["state"],
-         "fatigue": info["fatigue"],
-         "cause": training.SESSION_LABEL_FR.get(
-             info.get("cause", ""), muscles.ACTIVITY_LABEL_FR.get(
-                 info.get("cause", ""), (info.get("cause") or "").replace("_", " "))),
-         "when": _day_word(info.get("cause_date"), date)}
-        for m, info in sorted(
-            fatigue["muscles"].items(), key=lambda kv: -kv[1]["fatigue"],
-        ) if info["state"] != "ready"
-    ]
-    # Every muscle for the body map's tap: how tired, from what, when,
-    # and in how long it is ready again (the fatigue halves every
-    # HALF_LIFE_H hours; "ready" below RECOVERING_AT).
-    muscle_info = {}
-    for m, info in fatigue["muscles"].items():
-        hours = (muscles.HALF_LIFE_H * math.log2(info["fatigue"] / muscles.RECOVERING_AT)
-                 if info["fatigue"] > muscles.RECOVERING_AT else 0)
-        muscle_info[m] = {
-            "label": muscles.MUSCLES[m], "state": info["state"],
-            "pct": min(100, round(100 * info["fatigue"] / 1.5)),
-            "cause": training.SESSION_LABEL_FR.get(
-                info.get("cause", ""), muscles.ACTIVITY_LABEL_FR.get(
-                    info.get("cause", ""), (info.get("cause") or "").replace("_", " "))),
-            "when": _day_word(info.get("cause_date"), date),
-            "ready_in": (None if not hours else
-                         f"{round(hours)} h" if hours < 36 else f"{round(hours / 24)} jours"),
-            "worked": info["week_volume"] > 0,
-            "volume_pct": round(100 * info["week_volume"] / top_volume),
-            "last": _day_word(last_worked.get(m), date),
-            "gap": ((dt.date.fromisoformat(date)
-                     - dt.date.fromisoformat(last_worked[m])).days
-                    if last_worked.get(m) else None),
-        }
-    # Yesterday's movement against the goals, and the silent desk break
-    # picked from it -- the same two the morning message is given.
+    mctx = _muscle_map_context(conn, user_id, date)
+    fatigue = mctx["fatigue"]
+    now_local = dt.datetime.now(tz).replace(tzinfo=None)
+    due_meds = [d for d in meds.day(conn, user_id, now_local) if d["status"] == "due"]
     movement = metrics.movement_summary(conn, user_id, date)
     desk_break = desk.break_for_day(
         conn, user_id, date, tier, entry["status"] if entry else None,
     )
-    # Yesterday's session as done, which may not be the plan.
     yesterday = (dt.date.fromisoformat(date) - dt.timedelta(days=1)).isoformat()
     y_plan = conn.execute(
         "SELECT session_type, tier FROM coach_log WHERE user_id = ? AND "
@@ -1049,14 +1559,27 @@ def home(request: Request) -> HTMLResponse:
             and (y_plan["tier"] or "train") == "train" and y_done is None
         ),
     }
-    # Optional extra workouts, "just in case" -- never move a level.
     bonus_workouts = bonus.bonus_workouts(conn, user_id, date, tier, fatigue)
-    # The left column's week/month switch: both windows rendered, the
-    # segmented control only toggles which one is visible.
     period = {
         "week": metrics.period_stats(conn, user_id, date, 7),
         "month": metrics.period_stats(conn, user_id, date, 30),
     }
+    try:
+        raw_layout = json.loads(db.get_setting(conn, user_id, "home_layout") or "{}")
+    except ValueError:
+        raw_layout = {}
+    home_layout = {
+        "order": [k for k in (raw_layout.get("order") or _HOME_CARDS) if k in _HOME_CARDS]
+        or list(_HOME_CARDS),
+        "hidden": [k for k in (raw_layout.get("hidden") or []) if k in _HOME_CARDS],
+    }
+    for k in _HOME_CARDS:
+        if k not in home_layout["order"]:
+            home_layout["order"].append(k)
+
+    tsb_sim = training_load.simulate_tomorrow_tsb(
+        conn, user_id, (session_values or {}).get("duration_min") or 30, today=date,
+    )
 
     return templates.TemplateResponse(
         request, "home.html", {
@@ -1068,10 +1591,11 @@ def home(request: Request) -> HTMLResponse:
             "steady_sessions": training.STEADY_SESSIONS,
             "heavier_bell": training.heavier_bell_hint(conn, user_id),
             "progress_offer": progression_choice.offer(conn, user_id, date),
+            "due_meds": due_meds,
             "yesterday_session": yesterday_session,
-            "recovery_fig": recovery_fig, "tired": tired,
-            "muscle_info": muscle_info,
-            "volume_fig": volume_fig, "neglect_fig": neglect_fig,
+            "recovery_fig": mctx["recovery_fig"], "tired": mctx["tired"],
+            "muscle_info": mctx["muscle_info"],
+            "volume_fig": mctx["volume_fig"], "neglect_fig": mctx["neglect_fig"],
             "level_reason": (
                 entry["level_reason"] if entry and "level_reason" in entry.keys()
                 else None
@@ -1116,8 +1640,17 @@ def home(request: Request) -> HTMLResponse:
                 (dt.date.fromisoformat(date) - dt.timedelta(days=1)).isoformat()),
             "anyway": day_actions.anyway_for(conn, user_id, date),
             "username": request.session.get("username"),
+            "tsb_sim": tsb_sim,
+            "today_tags": life_modes.tags_for_date(conn, user_id, date),
+            "tag_catalog": life_modes.TAG_CATALOG,
+            "active_injuries": life_modes.active_injuries(conn, user_id, date),
+            "active_travel": life_modes.active_travel(conn, user_id, date),
+            "home_layout": home_layout,
+            "is_sunday": dt.date.fromisoformat(date).weekday() == 6,
+            "targets": targets,
         },
     )
+
 
 
 @app.post("/feedback")
@@ -1375,10 +1908,15 @@ async def meds_mark(med_id: int, request: Request):
     form = await request.form()
     date = today_str(conn, user_id)
     slot, status = str(form.get("slot", "")), str(form.get("status", ""))
+    back_home = form.get("next") == "home"
     if status == "undo":
         meds.unmark(conn, user_id, med_id, date, slot)
     elif not meds.mark(conn, user_id, med_id, date, slot, status):
+        if back_home:
+            return RedirectResponse("/?" + urlencode({"note": "Prise inconnue."}), status_code=303)
         return _meds_redirect("Prise inconnue.")
+    if back_home:
+        return RedirectResponse("/", status_code=303)
     return _meds_redirect()
 
 
@@ -1611,8 +2149,9 @@ async def assistant_chat(request: Request):
         return JSONResponse({"error": assistant.text(language, "busy")},
                             status_code=429)
     username = request.session.get("username", "")
+    page = str(data.get("page") or "")[:64] or None
     job = assistant.start_job(
-        user_id, assistant.chat_events(user_id, username, history), data.get("id"))
+        user_id, assistant.chat_events(user_id, username, history, page=page), data.get("id"))
     return _follow_response(job, 0)
 
 
@@ -1814,9 +2353,16 @@ def trends(request: Request) -> HTMLResponse:
 
     water = by_date("SELECT local_date, SUM(volume_ml) FROM hydration WHERE "
                     "user_id = ? AND local_date >= ? GROUP BY local_date")
-    water.update({d: v for d, v in by_date(
-        "SELECT local_date, volume_ml FROM garmin_hydration WHERE user_id = ? "
-        "AND local_date >= ?").items() if v is not None})
+    app_water = by_date("SELECT local_date, SUM(volume_ml) FROM hydration WHERE "
+                        "user_id = ? AND local_date >= ? AND uuid LIKE 'smartcoach-water-%' "
+                        "GROUP BY local_date")
+    water.update({
+        d: v + (app_water.get(d) or 0)
+        for d, v in by_date(
+            "SELECT local_date, volume_ml FROM garmin_hydration WHERE user_id = ? "
+            "AND local_date >= ?",
+        ).items() if v is not None
+    })
     stress = by_date("SELECT local_date, avg_level FROM garmin_stress WHERE "
                      "user_id = ? AND local_date >= ?")
     battery = conn.execute(
@@ -1824,9 +2370,11 @@ def trends(request: Request) -> HTMLResponse:
         "user_id = ? AND local_date >= ?", (user_id, dates[0])).fetchall()
     charged = {r["local_date"]: r["charged"] for r in battery}
     drained = {r["local_date"]: r["drained"] for r in battery}
+    corr = correlations.analyze(conn, user_id, date, days=90)
 
     return templates.TemplateResponse(
         request, "trends.html", {
+            "correlations": corr,
             "water_values": [round(water[d] / 1000, 2) if water.get(d) else None
                              for d in dates],
             "water_target": (progress.macro_targets(conn, user_id, date)
@@ -1869,6 +2417,78 @@ def trends(request: Request) -> HTMLResponse:
             "latest_load": latest_load,
             "hrv_values": [hrv_by_date.get(d) for d in dates],
             "readiness_values": [readiness_by_date.get(d) for d in dates],
+        },
+    )
+
+
+@app.get("/muscles", response_class=HTMLResponse)
+def muscles_page(request: Request) -> HTMLResponse:
+    """Consolidated Entraînement › Muscles & Charge view: 3-mode body map,
+    CTL/ATL/TSB training load, level curves, effort progression, PRs, and
+    per-session history."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    days = 30
+    dates = [
+        (dt.date.fromisoformat(date) - dt.timedelta(days=n)).isoformat()
+        for n in range(days - 1, -1, -1)
+    ]
+    mctx = _muscle_map_context(conn, user_id, date)
+    load_history = training_load.training_load_history(conn, user_id, days=days)
+    load_by_date = {r["local_date"]: r for r in load_history}
+    latest_load = training_load.latest_training_load(conn, user_id)
+    levels = conn.execute(
+        "SELECT local_date, session_type, level FROM coach_log WHERE "
+        "user_id = ? AND session_type IS NOT NULL ORDER BY local_date",
+        (user_id,),
+    ).fetchall()
+    bundle = progress.weekly_progress(conn, user_id, date)
+    level_history = conn.execute(
+        "SELECT local_date, session_type, level, tier, level_reason, "
+        "tier_reason FROM coach_log WHERE id IN (SELECT MAX(id) FROM "
+        "coach_log WHERE user_id = ? GROUP BY local_date) AND "
+        "session_type IS NOT NULL ORDER BY local_date DESC LIMIT 21",
+        (user_id,),
+    ).fetchall()
+    history_types = session_history.types_with_history(conn, user_id, date)
+    history_type = request.query_params.get("seance")
+    if history_type not in history_types:
+        history_type = history_types[0] if history_types else None
+    history_rows = (
+        session_history.history(conn, user_id, history_type, date)
+        if history_type else []
+    )
+    return templates.TemplateResponse(
+        request, "muscles.html", {
+            "recovery_fig": mctx["recovery_fig"],
+            "volume_fig": mctx["volume_fig"],
+            "neglect_fig": mctx["neglect_fig"],
+            "tired": mctx["tired"],
+            "muscle_info": mctx["muscle_info"],
+            "dates": dates,
+            "ctl_values": [round(load_by_date[d]["ctl"], 1) if d in load_by_date else None for d in dates],
+            "atl_values": [round(load_by_date[d]["atl"], 1) if d in load_by_date else None for d in dates],
+            "tsb_values": [round(load_by_date[d]["tsb"], 1) if d in load_by_date else None for d in dates],
+            "latest_load": latest_load,
+            "level_labels": [r["local_date"] for r in levels],
+            "level_series": {
+                session_type: [
+                    r["level"] if r["session_type"] == session_type else None
+                    for r in levels
+                ]
+                for session_type in training.SESSION_LABEL_FR
+            },
+            "session_label_fr": training.SESSION_LABEL_FR,
+            "effort_progression": bundle.get("effort_progression"),
+            "level_history": level_history,
+            "history_types": history_types,
+            "history_type": history_type,
+            "history_rows": history_rows,
+            "history_compare": session_history.compare(history_rows),
+            "personal_records": workout_logs.personal_records(conn, user_id, limit=15),
+            "recent_logs": workout_logs.recent_logs(conn, user_id, limit=15),
+            "active_injuries": life_modes.active_injuries(conn, user_id, date),
         },
     )
 
@@ -2398,7 +3018,7 @@ def _trophy_page(items: list, today: str) -> dict:
 @app.get("/achievements", response_class=HTMLResponse)
 def achievements_page(request: Request) -> HTMLResponse:
     """Xbox-style achievement grid: unlocked first, then locked (with
-    live progress bars), plus the full XP ledger for auditability.
+    live progress bars), plus the full XP ledger and opt-in household board.
     """
     conn = get_conn()
     user_id = current_user_id(request)
@@ -2421,8 +3041,41 @@ def achievements_page(request: Request) -> HTMLResponse:
             "xp_ledger": achievements.xp_ledger_entries(
                 conn, user_id, limit=100,
             ),
+            "social_board": social.household_board(conn, user_id, date),
+            "social_nudges": social.recent_nudges(conn, user_id),
+            "social_note": request.query_params.get("note"),
         },
     )
+
+
+@app.post("/social/opt-in")
+async def social_opt_in(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    enabled = str(form.get("enabled") or "") == "1"
+    social.set_opt_in(conn, user_id, enabled)
+    note = "Défis du foyer activés." if enabled else "Tu as quitté les défis du foyer."
+    return RedirectResponse("/achievements?" + urlencode({"note": note}), status_code=303)
+
+
+@app.post("/social/nudge")
+async def social_nudge(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    today = today_str(conn, user_id)
+    try:
+        to_uid = int(form.get("to_user_id") or 0)
+        res = social.send_nudge(
+            conn, user_id, to_uid,
+            message=str(form.get("message") or ""),
+            today=today,
+        )
+        note = f"Encouragement envoyé à {res['to']}."
+    except (ValueError, TypeError) as error:
+        note = str(error)
+    return RedirectResponse("/achievements?" + urlencode({"note": note}), status_code=303)
 
 
 @app.get("/achievements/history", response_class=HTMLResponse)
@@ -2564,12 +3217,13 @@ def programme_page(request: Request) -> HTMLResponse:
             "level": training.get_level(conn, user_id, kind) if kind else None,
             "icon": icon_name, "colour": colour, "rest": not kind,
         })
-    equipment = exercise_library.equipment_for(conn, user_id)
+    equipment = exercise_library.equipment_for(conn, user_id, today)
     catalogue = [
         {"key": v["key"], "name": v["name"], "unit": v["unit"],
          "muscles": [muscles.MUSCLES[m] for m, w in sorted(
              (v["muscles"] or {}).items(), key=lambda kv: -kv[1]) if m in muscles.MUSCLES][:3]}
         for v in exercise_library.catalogue(equipment)]
+    prs = {r["move_key"]: r for r in workout_logs.personal_records(conn, user_id, limit=50)}
     return templates.TemplateResponse(
         request, "programme.html", {
             "catalogue": catalogue,
@@ -2583,8 +3237,66 @@ def programme_page(request: Request) -> HTMLResponse:
             "max_amount": custom_moves.MAX_AMOUNT,
             "watch_edits": watch_sync.recent_edits(conn, user_id),
             "heavier_bell": training.heavier_bell_hint(conn, user_id),
+            "active_injuries": life_modes.active_injuries(conn, user_id, today),
+            "active_travel": life_modes.active_travel(conn, user_id, today),
+            "travel_periods": life_modes.list_travel(conn, user_id),
+            "muscle_choices": sorted(muscles.MUSCLES.items(), key=lambda kv: kv[1]),
+            "personal_records": prs,
+            "today": today,
         },
     )
+
+
+@app.post("/injuries/add")
+async def injury_add(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    today = today_str(conn, user_id)
+    back = "/settings#planning" if form.get("next") == "settings" else "/programme"
+    try:
+        days = max(1, min(90, int(form.get("days") or 7)))
+        life_modes.add_injury(
+            conn, user_id, str(form.get("muscle") or ""), days,
+            str(form.get("note") or ""), today=today,
+        )
+        return RedirectResponse(back + ("&saved=1" if "?" in back else "?saved=1"), status_code=303)
+    except (ValueError, TypeError) as error:
+        return RedirectResponse("/programme?" + urlencode({"error": str(error)}), status_code=303)
+
+
+@app.post("/injuries/{injury_id}/delete")
+async def injury_delete(injury_id: int, request: Request):
+    life_modes.clear_injury(get_conn(), current_user_id(request), injury_id)
+    form = await request.form()
+    back = "/settings#planning" if form.get("next") == "settings" else "/programme?saved=1"
+    return RedirectResponse(back, status_code=303)
+
+
+@app.post("/travel/add")
+async def travel_add(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    try:
+        life_modes.add_travel(
+            conn, user_id,
+            str(form.get("start_date") or today_str(conn, user_id)),
+            str(form.get("end_date") or today_str(conn, user_id)),
+            str(form.get("label") or "Déplacement"),
+            bodyweight_only=("bodyweight_only" in form),
+            mute_nudges=("mute_nudges" in form),
+            freeze_streak=("freeze_streak" in form),
+        )
+        return RedirectResponse("/programme?saved=1", status_code=303)
+    except (ValueError, TypeError) as error:
+        return RedirectResponse("/programme?" + urlencode({"error": str(error)}), status_code=303)
+
+
+@app.post("/travel/{period_id}/delete")
+def travel_delete(period_id: int, request: Request):
+    life_modes.delete_travel(get_conn(), current_user_id(request), period_id)
+    return RedirectResponse("/programme?saved=1", status_code=303)
 
 
 _PUSH_DONE = ("created", "updated", "removed")
@@ -2700,6 +3412,7 @@ def settings_page(request: Request) -> HTMLResponse:
     """Goal parameters, level overrides, ingestion health check."""
     conn = get_conn()
     user_id = current_user_id(request)
+    today = today_str(conn, user_id)
     settings = {
         key: db.get_setting(conn, user_id, key) for key in db.DEFAULT_SETTINGS
     }
@@ -2711,8 +3424,7 @@ def settings_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "settings.html", {
             "settings": settings, "levels": levels,
-            "by_method": progress.target_by_method(
-                conn, user_id, today_str(conn, user_id)),
+            "by_method": progress.target_by_method(conn, user_id, today),
             "passkeys": db.passkeys_for_user(conn, user_id),
             "is_admin": admin,
             "pending_users": db.pending_users(conn) if admin else [],
@@ -2721,11 +3433,37 @@ def settings_page(request: Request) -> HTMLResponse:
                               "Vendredi", "Samedi", "Dimanche"],
             "session_label_fr": training.SESSION_LABEL_FR,
             "ingest_status": last_ingest_status(conn, user_id),
+            "coach_memories": life_modes.active_memories(conn, user_id, today),
+            "active_injuries": life_modes.active_injuries(conn, user_id, today),
+            "travel_periods": life_modes.list_travel(conn, user_id, limit=5),
+            "doctor_checks": doctor.run_all_checks(skip_network=True) if admin else [],
             "saved": request.query_params.get("saved") is not None,
             "note": request.query_params.get("note"),
             "username": request.session.get("username"),
         },
     )
+
+
+@app.post("/memory/add")
+async def memory_add(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    today = today_str(conn, user_id)
+    days_raw = str(form.get("days") or "").strip()
+    try:
+        days = int(days_raw) if days_raw else None
+        life_modes.add_memory(conn, user_id, str(form.get("note") or ""), days=days, today=today)
+        note = "Mémoire coach ajoutée."
+    except (ValueError, TypeError) as error:
+        note = str(error)
+    return RedirectResponse("/settings?" + urlencode({"saved": 1, "note": note}), status_code=303)
+
+
+@app.post("/memory/{memory_id}/delete")
+def memory_delete(memory_id: int, request: Request):
+    life_modes.delete_memory(get_conn(), current_user_id(request), memory_id)
+    return RedirectResponse("/settings?saved=1", status_code=303)
 
 
 @app.post("/settings")
@@ -2769,6 +3507,14 @@ async def save_settings(request: Request, background: BackgroundTasks):
     )
     db.set_setting(
         conn, user_id, "ask_sleep", "1" if "ask_sleep" in form else "0",
+    )
+    db.set_setting(
+        conn, user_id, "social_opt_in",
+        "1" if "social_opt_in" in form else "0",
+    )
+    db.set_setting(
+        conn, user_id, "sunday_review_push",
+        "1" if "sunday_review_push" in form else "0",
     )
     # Only on the form that has the box (the one with the kettlebell).
     if "kettlebell_kg" in form:
@@ -3030,6 +3776,9 @@ def meals_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "meals.html", {
             "meals": meals.recent(conn, user_id),
+            "favorites": meals.list_favorites(conn, user_id),
+            "bank_events": progress.week_calorie_bank(conn, user_id, date),
+            "week_balance": progress.weekly_nutrition_balance(conn, user_id, date),
             "mfp_text": meals.mfp_text,
             "remaining": progress.remaining_today(conn, user_id, date),
             "mfp_goal": mfp_goals.goal(conn, user_id, date),
@@ -3121,21 +3870,291 @@ async def meals_upload(request: Request):
     return _meals_redirect(note)
 
 
-@app.post("/repas/{meal_id}/{action}")
-def meals_action(meal_id: int, action: str, request: Request):
-    """Add an estimate to the day, take it back out, or delete it."""
+@app.post("/repas/share")
+async def meals_share(request: Request):
+    """PWA Share Target entrypoint for photos shared from Android gallery/camera."""
+    user_id = current_user_id(request)
+    form = await request.form()
+    upload = form.get("photo")
+    if upload is None or not hasattr(upload, "read"):
+        return _meals_redirect("Aucune photo partagée.")
+    raw = await upload.read(body.MAX_UPLOAD_BYTES + 1)
+    note = await run_in_threadpool(_meal_in_thread, user_id, raw, "plate")
+    return _meals_redirect(note or "Photo analysée.")
+
+
+def _meal_text_in_thread(user_id: int, description: str) -> str | None:
+    conn = db.connect()
+    try:
+        meals.analyze_text(conn, user_id, description, today_str(conn, user_id))
+        return None
+    except ValueError as error:
+        return str(error)
+    except Exception as error:  # noqa: BLE001
+        return f"Estimation impossible : {error}"
+    finally:
+        conn.close()
+
+
+@app.post("/repas/text")
+async def meals_text(request: Request):
+    """Manual quick macro entry OR AI estimation from a plain-text description."""
     conn = get_conn()
     user_id = current_user_id(request)
+    form = await request.form()
+    date = today_str(conn, user_id)
+    kcal_raw = str(form.get("kcal") or "").strip()
+    if kcal_raw:
+        try:
+            added = meals.quick_add_manual(
+                conn, user_id,
+                str(form.get("name") or "Repas rapide"),
+                int(float(kcal_raw)),
+                int(float(form.get("protein_g") or 0)),
+                int(float(form.get("carbs_g") or 0)),
+                int(float(form.get("fat_g") or 0)),
+                date,
+                save_as_favorite=("save_fav" in form),
+            )
+            return _meals_redirect(f"Ajouté : {added['name']} ({added['kcal']} kcal).")
+        except (ValueError, TypeError) as error:
+            return _meals_redirect(str(error))
+    desc = str(form.get("description") or "").strip()
+    note = await run_in_threadpool(_meal_text_in_thread, user_id, desc)
+    return _meals_redirect(note or "Repas estimé ci-dessous.")
+
+
+@app.post("/repas/favorites/add")
+async def meals_favorite_add(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    try:
+        meals.save_favorite(
+            conn, user_id,
+            str(form.get("name") or ""),
+            int(float(form.get("kcal") or 0)),
+            int(float(form.get("protein_g") or 0)),
+            int(float(form.get("carbs_g") or 0)),
+            int(float(form.get("fat_g") or 0)),
+        )
+        return _meals_redirect("Favori enregistré.")
+    except (ValueError, TypeError) as error:
+        return _meals_redirect(str(error))
+
+
+@app.post("/repas/favorites/{fav_id}/log")
+async def meals_favorite_log(fav_id: int, request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    try:
+        portion = float(form.get("portion") or 1.0)
+    except (TypeError, ValueError):
+        portion = 1.0
+    res = meals.log_favorite(conn, user_id, fav_id, today_str(conn, user_id), portion=portion)
+    if not res:
+        return _meals_redirect("Favori introuvable.")
+    return _meals_redirect(f"Ajouté : {res['name']} ({res['kcal']} kcal).")
+
+
+@app.post("/repas/favorites/{fav_id}/delete")
+def meals_favorite_delete(fav_id: int, request: Request):
+    meals.delete_favorite(get_conn(), current_user_id(request), fav_id)
+    return _meals_redirect("Favori supprimé.")
+
+
+@app.post("/repas/bank/add")
+async def meals_bank_add(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    try:
+        progress.add_calorie_bank(
+            conn, user_id,
+            str(form.get("event_date") or today_str(conn, user_id)),
+            int(float(form.get("extra_kcal") or 0)),
+            str(form.get("label") or ""),
+        )
+        return _meals_redirect("Lissage hebdomadaire activé.")
+    except (ValueError, TypeError) as error:
+        return _meals_redirect(str(error))
+
+
+@app.post("/repas/bank/{bank_id}/delete")
+def meals_bank_delete(bank_id: int, request: Request):
+    progress.delete_calorie_bank(get_conn(), current_user_id(request), bank_id)
+    return _meals_redirect("Lissage retiré.")
+
+
+@app.post("/repas/{meal_id}/{action}")
+async def meals_action(meal_id: int, action: str, request: Request):
+    """Add an estimate (with optional portion), take it back out, save favorite, or delete."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
     if action == "add":
-        if not meals.add_to_day(conn, user_id, meal_id):
+        try:
+            portion = float(form.get("portion") or 1.0)
+        except (TypeError, ValueError):
+            portion = 1.0
+        if not meals.add_to_day(conn, user_id, meal_id, portion=portion):
             return _meals_redirect("Rien à ajouter pour cette estimation.")
         return _meals_redirect("Ajouté à ta journée.")
+    if action == "favorite":
+        row = conn.execute(
+            "SELECT analysis FROM meal_estimates WHERE id = ? AND user_id = ?",
+            (meal_id, user_id),
+        ).fetchone()
+        if row:
+            analysis = json.loads(row["analysis"])
+            tot = analysis.get("total") or {}
+            items = [i.get("name") for i in analysis.get("items") or [] if i.get("name")]
+            name = ", ".join(items[:2]) or "Repas favori"
+            if tot.get("kcal"):
+                meals.save_favorite(
+                    conn, user_id, name, tot["kcal"],
+                    tot.get("protein_g", 0), tot.get("carbs_g", 0), tot.get("fat_g", 0),
+                )
+                return _meals_redirect(f"Enregistré dans tes favoris : {name}.")
+        return _meals_redirect("Impossible de mettre en favori.")
     if action == "remove":
         meals.remove_from_day(conn, user_id, meal_id)
         return _meals_redirect("Retiré de ta journée.")
     if action == "delete":
         meals.delete(conn, user_id, meal_id)
     return _meals_redirect()
+
+
+@app.get("/bilan", response_class=HTMLResponse)
+def weekly_review_page(request: Request) -> HTMLResponse:
+    """Sunday Review / Bilan hebdomadaire with next-week priority."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    today = today_str(conn, user_id)
+    ref = str(request.query_params.get("date") or "").strip() or today
+    try:
+        dt.date.fromisoformat(ref)
+    except ValueError:
+        ref = today
+    review = weekly_review.build_review(conn, user_id, ref)
+    ref_d = dt.date.fromisoformat(ref)
+    prev_date = (ref_d - dt.timedelta(days=7)).isoformat()
+    next_cand = (ref_d + dt.timedelta(days=7)).isoformat()
+    next_date = next_cand if next_cand <= today else None
+    return templates.TemplateResponse(
+        request, "weekly_review.html", {
+            "review": review,
+            "ref_date": ref,
+            "prev_date": prev_date,
+            "next_date": next_date,
+            "day_label": date_label_fr,
+        },
+    )
+
+
+@app.get("/rapport-medical", response_class=HTMLResponse)
+def medical_report_page(request: Request) -> HTMLResponse:
+    """Print-ready 30/90-day clinical summary for physician or physio consultation."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    today = today_str(conn, user_id)
+    days = 90 if request.query_params.get("days") == "90" else 30
+    start = (dt.date.fromisoformat(today) - dt.timedelta(days=days - 1)).isoformat()
+    dates = [
+        (dt.date.fromisoformat(today) - dt.timedelta(days=n)).isoformat()
+        for n in range(days - 1, -1, -1)
+    ]
+
+    rhr_map = {
+        r["local_date"]: float(r["bpm"])
+        for r in conn.execute(
+            "SELECT local_date, MIN(bpm) AS bpm FROM resting_heart_rate "
+            "WHERE user_id = ? AND local_date BETWEEN ? AND ? GROUP BY local_date",
+            (user_id, start, today),
+        ) if r["bpm"] is not None
+    }
+    hrv_map = {
+        r["local_date"]: float(r["last_night_avg"])
+        for r in conn.execute(
+            "SELECT local_date, last_night_avg FROM garmin_hrv "
+            "WHERE user_id = ? AND local_date BETWEEN ? AND ? AND last_night_avg IS NOT NULL",
+            (user_id, start, today),
+        )
+    }
+    weight_map = {
+        r["local_date"]: round(float(r["kg"]), 1)
+        for r in conn.execute(
+            "SELECT local_date, AVG(kg) AS kg FROM weight "
+            "WHERE user_id = ? AND local_date BETWEEN ? AND ? GROUP BY local_date",
+            (user_id, start, today),
+        ) if r["kg"] is not None
+    }
+    sleep_rows = conn.execute(
+        "SELECT local_date, sleep_score, start_utc, end_utc FROM sleep_sessions "
+        "WHERE user_id = ? AND local_date BETWEEN ? AND ? AND end_utc > start_utc",
+        (user_id, start, today),
+    ).fetchall()
+    sleep_h = [
+        (dt.datetime.fromisoformat(r["end_utc"]) - dt.datetime.fromisoformat(r["start_utc"])).total_seconds() / 3600
+        for r in sleep_rows
+    ]
+    sleep_s = [float(r["sleep_score"]) for r in sleep_rows if r["sleep_score"] is not None]
+
+    med_hist = meds.history(conn, user_id, today, days=days)
+    active_med_list = {m["id"]: m for m in meds.list_meds(conn, user_id)}
+    med_rows = [
+        {
+            **m,
+            "dose": (active_med_list.get(m["med_id"]) or {}).get("dose", ""),
+            "pct": round(100 * m["taken"] / m["planned"]) if m["planned"] else None,
+        }
+        for m in med_hist
+    ]
+
+    w_vals = [weight_map[d] for d in sorted(weight_map)]
+    rhr_vals = list(rhr_map.values())
+    hrv_vals = list(hrv_map.values())
+
+    tag_counts: dict[str, int] = {}
+    for _d, tset in life_modes.tags_in_range(conn, user_id, start, today).items():
+        for tk in tset:
+            tag_counts[tk] = tag_counts.get(tk, 0) + 1
+    top_tags = [
+        {"label": life_modes.TAG_KEYS.get(k, {}).get("label", k), "count": c}
+        for k, c in sorted(tag_counts.items(), key=lambda kv: -kv[1]) if k in life_modes.TAG_KEYS
+    ]
+
+    resp = templates.TemplateResponse(
+        request, "medical_report.html", {
+            "username": request.session.get("username"),
+            "today": today,
+            "today_label": date_label_fr(today),
+            "start": start,
+            "days": days,
+            "age": db.get_setting(conn, user_id, "age_years"),
+            "height_cm": db.get_setting(conn, user_id, "height_cm"),
+            "sex": db.get_setting(conn, user_id, "sex"),
+            "rhr_avg": round(sum(rhr_vals) / len(rhr_vals), 1) if rhr_vals else None,
+            "rhr_min": round(min(rhr_vals)) if rhr_vals else None,
+            "rhr_max": round(max(rhr_vals)) if rhr_vals else None,
+            "rhr_series": [rhr_map.get(d) for d in dates],
+            "hrv_avg": round(sum(hrv_vals) / len(hrv_vals), 1) if hrv_vals else None,
+            "hrv_series": [hrv_map.get(d) for d in dates],
+            "weight_start": w_vals[0] if w_vals else None,
+            "weight_end": w_vals[-1] if w_vals else None,
+            "weight_series": [weight_map.get(d) for d in dates],
+            "waist_trend": waist.trend(conn, user_id, today),
+            "sleep_avg_h": round(sum(sleep_h) / len(sleep_h), 1) if sleep_h else None,
+            "sleep_avg_score": round(sum(sleep_s) / len(sleep_s)) if sleep_s else None,
+            "med_rows": med_rows,
+            "active_injuries": life_modes.active_injuries(conn, user_id, today),
+            "top_tags": top_tags,
+            "period_stats": metrics.period_stats(conn, user_id, today, days),
+        },
+    )
+    resp.headers.update(_PRIVATE_HEADERS)
+    return resp
 
 
 @app.get("/body", response_class=HTMLResponse)
