@@ -1,0 +1,12 @@
+{% set path = request.url.path %}
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <nav class="sc-subnav" aria-label="Sous-navigation">
+    {% for tab in active_subtabs %}
+    <a href="{{ tab.href }}" class="sc-subtab {{ 'is-active' if path == tab.href }}"
+       {{ 'aria-current="page"'|safe if path == tab.href }}>
+      {{ icon(tab.icon, 15) }}
+      <span>{{ tab.label }}</span>
+    </a>
+    {% endfor %}
+  </nav>
+</div>

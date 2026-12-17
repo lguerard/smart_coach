@@ -19,7 +19,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{% block title %}Smart Coach{% endblock %}</title>
 <link rel="manifest" href="/static/manifest.json">
-<meta name="theme-color" content="#18181b">
+<meta name="theme-color" content="#0A0B0E">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Smart Coach">
 <link rel="icon" href="/static/icon-192.png" type="image/png">
@@ -33,118 +33,284 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 {% block head %}{% endblock %}
 </head>
-<body class="min-h-screen">
-  {# Width of the header and main column, read via self.container();
-     never printed here. The home page widens it for its three columns. #}
-  {% if false %}{% block container %}max-w-5xl xl:max-w-6xl{% endblock %}{% endif %}
+<body class="min-h-screen flex flex-col">
+  {% if false %}{% block container %}max-w-7xl{% endblock %}{% endif %}
   {% set path = request.url.path %}
-  {# The menu: app.NAV less the pages hidden in Settings > Modules. #}
-  <header class="sticky top-0 z-20" style="background: color-mix(in srgb, var(--bg-0) 88%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--border);">
-    <div class="{{ self.container() }} mx-auto flex items-center justify-between gap-3 px-4 h-14">
-      <a href="/" class="font-semibold flex items-center gap-2 shrink-0">
-        <img src="/static/icon-192.png" width="24" height="24" alt="" style="border-radius: 7px;">
-        <span>Smart Coach</span>
-      </a>
-      <nav class="hidden md:flex items-center gap-0.5" aria-label="Navigation">
-        {% for href, ic, label in nav %}
-        <a href="{{ href }}" class="navlink {{ 'active' if path == href }}" title="{{ label }}"
-           {{ 'aria-current="page"'|safe if path == href }}>
-          {{ icon(ic, 17) }}<span class="hidden {{ 'lg:inline' if path == href else '2xl:inline' }}">{{ label }}</span>
+
+  <!-- DESKTOP FLOATING TOP PILL DOCK -->
+  <header class="sc-top-bar">
+    <div class="{{ self.container() }} mx-auto h-full px-5 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 shrink-0 min-w-0">
+        <a href="/" class="flex items-center gap-2.5 shrink-0">
+          <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="10" style="fill: var(--accent);"/>
+            <path d="M17.5 6.5L9.5 17.5H15.5L14.5 25.5L22.5 14.5H16.5L17.5 6.5Z" style="fill: var(--on-accent);"/>
+          </svg>
+          <span class="font-semibold text-sm sc-display whitespace-nowrap">Smart Coach</span>
+        </a>
+        {% if top_readiness %}
+        <a href="/#coach-message" class="sc-badge num shrink-0"
+           style="background: var(--{{ top_readiness.tone }}-soft, var(--well)); color: var(--{{ top_readiness.tone }});">
+          <span class="w-2 h-2 rounded-full" style="background: currentColor;"></span>
+          {% if top_readiness.score is not none %}<span>{{ top_readiness.score }}</span>{% endif %}
+          {% if top_readiness.label %}<span>{{ '· ' if top_readiness.score is not none }}{{ top_readiness.label }}</span>{% endif %}
+        </a>
+        {% endif %}
+      </div>
+
+      <nav class="sc-dock-pill" aria-label="Navigation principale">
+        {% for p in pillars %}
+        <a href="{{ p.href }}" class="sc-dock-tab {{ 'is-active' if p.active }}"
+           {{ 'aria-current="page"'|safe if p.active }}>
+          {{ icon(p.icon, 16) }}
+          <span>{{ p.label }}</span>
         </a>
         {% endfor %}
       </nav>
-      <div class="flex items-center gap-2 shrink-0">
-        {% if request.session.get("username") %}
-        <form method="post" action="/logout" class="hidden md:block">
-          <button type="submit" class="btn btn-sm" title="Se déconnecter">
-            {{ request.session.get("username") }} {{ icon("log-out", 14) }}
-          </button>
-        </form>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% if request.session.get("user_id") %}
+        <button type="button" data-assistant-open class="sc-pill-btn sc-pill-btn-sm"
+                aria-label="{{ 'Demander au coach' if assistant.lang != 'en' else 'Ask the coach' }}"
+                title="{{ 'Demander au coach' if assistant.lang != 'en' else 'Ask the coach' }} (⌘K)">
+          {{ icon('sparkles', 14) }}
+          <span>Coach</span>
+          <span class="text-[11px] px-1.5 py-0.5 rounded-full num hidden lg:inline"
+                style="background: var(--surface-top); color: var(--muted);">⌘K</span>
+        </button>
         {% endif %}
+        {% if show_messages %}
+        <a href="/messages" class="sc-icon-btn {{ 'is-active' if path == '/messages' }}" title="Messages envoyés" aria-label="Messages">
+          {{ icon('mail', 16) }}
+        </a>
+        {% endif %}
+        {% if show_data %}
+        <a href="/data" class="sc-icon-btn {{ 'is-active' if path == '/data' }}" title="Données et export" aria-label="Données">
+          {{ icon('database', 16) }}
+        </a>
+        {% endif %}
+        <a href="/settings" class="sc-icon-btn {{ 'is-active' if path == '/settings' }}" title="Réglages" aria-label="Réglages">
+          {{ icon('sliders', 16) }}
+        </a>
         <button id="theme-toggle" type="button" aria-label="Changer de thème (clair/sombre)"
-          class="btn btn-sm" style="width: 32px; height: 32px; padding: 0;">
+                class="sc-icon-btn" title="Basculer thème clair / sombre">
           <span id="theme-icon-sun">{{ icon("sun", 16) }}</span>
           <span id="theme-icon-moon" style="display:none;">{{ icon("moon", 16) }}</span>
         </button>
+        {% if request.session.get("username") %}
+        <form method="post" action="/logout" class="inline-flex">
+          <button type="submit" class="sc-pill-btn sc-pill-btn-sm" title="Se déconnecter ({{ request.session.get('username') }})">
+            <span class="hidden xl:inline">{{ request.session.get("username") }}</span>
+            {{ icon("log-out", 14) }}
+          </button>
+        </form>
+        {% endif %}
       </div>
     </div>
   </header>
 
-  <main class="{{ self.container() }} mx-auto px-4 pt-5 pb-28 md:pb-10 space-y-4">
+  <!-- MOBILE HEADER -->
+  <header class="sc-mobile-bar items-center justify-between gap-2 px-4 shrink-0">
+    <div class="flex items-center gap-2 min-w-0">
+      <a href="/" class="flex items-center gap-2 min-w-0">
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0">
+          <rect width="32" height="32" rx="9" style="fill: var(--accent);"/>
+          <path d="M17.5 6.5L9.5 17.5H15.5L14.5 25.5L22.5 14.5H16.5L17.5 6.5Z" style="fill: var(--on-accent);"/>
+        </svg>
+        <span class="font-semibold text-sm sc-display truncate">Smart Coach</span>
+      </a>
+      {% if top_readiness and top_readiness.score is not none %}
+      <span class="text-xs px-2 py-0.5 rounded-full font-semibold num"
+            style="background: var(--{{ top_readiness.tone }}-soft, var(--well)); color: var(--{{ top_readiness.tone }});">
+        {{ top_readiness.score }}
+      </span>
+      {% endif %}
+    </div>
+    <div class="flex items-center gap-1.5 shrink-0">
+      {% if request.session.get("user_id") %}
+      <button type="button" data-assistant-open class="sc-pill-btn sc-pill-btn-sm">
+        {{ icon('sparkles', 13) }} <span>Coach</span>
+      </button>
+      {% endif %}
+      <button type="button" id="btn-mob-util" class="sc-icon-btn" aria-label="Menu utilitaires" aria-expanded="false">
+        {{ icon('sliders', 16) }}
+      </button>
+    </div>
+  </header>
+
+  <!-- MOBILE UTILITY SHEET -->
+  <div id="mob-sheet" class="sc-bento p-2 space-y-1 hidden"
+       style="position: fixed; top: 62px; right: 14px; width: 220px; z-index: 48; box-shadow: var(--pop-shadow); background: var(--surface-1-solid);">
+    {% if show_messages %}
+    <a href="/messages" class="w-full px-3 py-2 rounded-xl text-sm font-medium sc-tile-hover flex items-center gap-2.5 {{ 'font-semibold' if path == '/messages' }}">
+      {{ icon('mail', 15) }} Messages
+    </a>
+    {% endif %}
+    {% if show_data %}
+    <a href="/data" class="w-full px-3 py-2 rounded-xl text-sm font-medium sc-tile-hover flex items-center gap-2.5 {{ 'font-semibold' if path == '/data' }}">
+      {{ icon('database', 15) }} Données &amp; export
+    </a>
+    {% endif %}
+    <a href="/settings" class="w-full px-3 py-2 rounded-xl text-sm font-medium sc-tile-hover flex items-center gap-2.5 {{ 'font-semibold' if path == '/settings' }}">
+      {{ icon('sliders', 15) }} Réglages
+    </a>
+    <div style="border-top: 1px solid var(--border); margin: 4px 0;"></div>
+    <button type="button" id="theme-toggle-mob"
+            class="w-full text-left px-3 py-2 rounded-xl text-sm font-medium sc-tile-hover flex items-center gap-2.5 bg-transparent border-none cursor-pointer"
+            style="color: var(--text-primary);">
+      {{ icon('sun', 15) }} Thème clair / sombre
+    </button>
+    {% if request.session.get("username") %}
+    <form method="post" action="/logout">
+      <button type="submit"
+              class="w-full text-left px-3 py-2 rounded-xl text-sm font-medium sc-tile-hover flex items-center gap-2.5 bg-transparent border-none cursor-pointer"
+              style="color: var(--critical);">
+        {{ icon('log-out', 15) }} Se déconnecter ({{ request.session.get("username") }})
+      </button>
+    </form>
+    {% endif %}
+  </div>
+
+  <!-- PILLAR SUB-NAV + MAIN CONTENT -->
+  {% if active_subtabs %}
+  <div class="{{ self.container() }} mx-auto w-full px-4 sm:px-6 pt-5">
+    {% include "_subnav.html" %}
+  </div>
+  {% endif %}
+  <main class="{{ self.container() }} mx-auto w-full px-4 sm:px-6 pt-5 pb-28 md:pb-12 space-y-5 flex-1">
     {% block content %}{% endblock %}
   </main>
 
-  <nav class="md:hidden fixed bottom-0 inset-x-0 z-20" aria-label="Navigation"
-       style="background: color-mix(in srgb, var(--surface-1) 94%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom);">
-    <div class="flex justify-around px-2 pt-1.5 pb-1">
-      {% for href, ic, label in nav[:4] %}
-      <a href="{{ href }}" class="tablink {{ 'active' if path == href }}">{{ icon(ic, 21) }}{{ label }}</a>
-      {% endfor %}
-      {% set more_active = path in nav[4:] | map(attribute=0) | list %}
-      <details class="relative" id="tab-more">
-        <summary class="tablink {{ 'active' if more_active }} list-none cursor-pointer">{{ icon("more", 21) }}Plus</summary>
-        <div class="card absolute right-0 bottom-full mb-2 p-1.5 w-48" style="box-shadow: 0 10px 30px rgba(0,0,0,0.25);">
-          {% for href, ic, label in nav[4:] %}
-          <a href="{{ href }}" class="navlink w-full {{ 'active' if path == href }}">{{ icon(ic, 17) }}{{ label }}</a>
-          {% endfor %}
-          {% if request.session.get("username") %}
-          <form method="post" action="/logout">
-            <button type="submit" class="navlink w-full">{{ icon("log-out", 17) }}Se déconnecter</button>
-          </form>
-          {% endif %}
-        </div>
-      </details>
-    </div>
+  <!-- MOBILE FLOATING FROSTED 5-PILLAR PILL DOCK -->
+  <nav class="sc-mobile-dock" aria-label="Navigation mobile">
+    {% for p in pillars %}
+    <a href="{{ p.href }}" class="tablink {{ 'active' if p.active }}">
+      {{ icon(p.icon, 20) }}
+      <span>{{ p.label }}</span>
+    </a>
+    {% endfor %}
   </nav>
 
   <script>
     (() => {
-      // Close the mobile "Plus" menu on a tap anywhere else.
-      const more = document.getElementById('tab-more');
-      document.addEventListener('click', (e) => {
-        if (more.open && !more.contains(e.target)) more.open = false;
-      });
+      // Mobile utility sheet toggle
+      const btn = document.getElementById('btn-mob-util');
+      const sheet = document.getElementById('mob-sheet');
+      if (btn && sheet) {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const open = !sheet.classList.contains('hidden');
+          sheet.classList.toggle('hidden', open);
+          btn.setAttribute('aria-expanded', String(!open));
+        });
+        document.addEventListener('click', (e) => {
+          if (!sheet.classList.contains('hidden') && !sheet.contains(e.target) && e.target !== btn) {
+            sheet.classList.add('hidden');
+            btn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
     })();
+
     (() => {
       const root = document.documentElement;
       const btn = document.getElementById('theme-toggle');
+      const btnMob = document.getElementById('theme-toggle-mob');
       const sunIcon = document.getElementById('theme-icon-sun');
       const moonIcon = document.getElementById('theme-icon-moon');
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
       const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+
       const effective = () =>
         root.getAttribute('data-theme') || (darkMq.matches ? 'dark' : 'light');
-      const sync = () => {
-        const isDark = effective() === 'dark';
-        sunIcon.style.display = isDark ? 'none' : '';
-        moonIcon.style.display = isDark ? '' : 'none';
+
+      window.scApplyChartTheme = () => {
+        if (!window.Chart) return;
+        const css = getComputedStyle(document.documentElement);
+        const v = (name) => css.getPropertyValue(name).trim();
+        Chart.defaults.color = v('--text-secondary');
+        Chart.defaults.borderColor = v('--grid');
+        Chart.defaults.font.family = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif';
+        Chart.defaults.font.size = 11;
+        Chart.defaults.maintainAspectRatio = false;
+        Chart.defaults.interaction = { mode: 'index', intersect: false };
+        Object.assign(Chart.defaults.plugins.tooltip, {
+          backgroundColor: v('--surface-1-solid'),
+          titleColor: v('--text-primary'),
+          bodyColor: v('--text-secondary'),
+          borderColor: v('--border-strong'),
+          borderWidth: 1,
+          cornerRadius: 12,
+          padding: 10,
+          boxPadding: 4,
+          usePointStyle: true,
+        });
+        Object.assign(Chart.defaults.plugins.legend.labels, {
+          usePointStyle: true,
+          pointStyle: 'circle',
+          boxWidth: 6,
+          boxHeight: 6,
+        });
+        window.CHART_COLORS = [
+          v('--chart-1'), v('--chart-2'), v('--chart-3'), v('--chart-4'),
+        ];
+        if (Chart.instances) {
+          Object.values(Chart.instances).forEach((chart) => {
+            if (!chart || !chart.options) return;
+            if (chart.options.plugins && chart.options.plugins.tooltip) {
+              Object.assign(chart.options.plugins.tooltip, {
+                backgroundColor: v('--surface-1-solid'),
+                titleColor: v('--text-primary'),
+                bodyColor: v('--text-secondary'),
+                borderColor: v('--border-strong'),
+              });
+            }
+            if (chart.options.scales) {
+              Object.values(chart.options.scales).forEach((sc) => {
+                if (sc.grid && sc.grid.display !== false) sc.grid.color = v('--grid');
+                if (sc.ticks) sc.ticks.color = v('--text-secondary');
+              });
+            }
+            chart.update('none');
+          });
+        }
       };
-      btn.addEventListener('click', () => {
+
+      const sync = () => {
+        const theme = effective();
+        const isDark = theme === 'dark';
+        if (sunIcon) sunIcon.style.display = isDark ? 'none' : '';
+        if (moonIcon) moonIcon.style.display = isDark ? '' : 'none';
+        if (metaTheme) metaTheme.content = isDark ? '#0A0B0E' : '#F5F5F3';
+        window.scApplyChartTheme();
+        window.dispatchEvent(new CustomEvent('sc:themechange', { detail: { theme } }));
+      };
+
+      const toggleTheme = () => {
         const next = effective() === 'dark' ? 'light' : 'dark';
         root.setAttribute('data-theme', next);
         try { localStorage.setItem('theme', next); } catch (e) {}
         sync();
-      });
-      // Follow the OS live only while the viewer hasn't picked explicitly.
+      };
+      if (btn) btn.addEventListener('click', toggleTheme);
+      if (btnMob) btnMob.addEventListener('click', toggleTheme);
       darkMq.addEventListener('change', () => {
         if (!root.getAttribute('data-theme')) sync();
       });
       sync();
     })();
+
     (() => {
-      // Cards rise in one after the other; numbers count up to their
-      // value. Both skipped when the viewer asked for less motion.
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      document.querySelectorAll('main .card, main .hero-card').forEach((card, i) => {
-        if (card.parentElement.closest('.card, .hero-card')) return;
+      document.querySelectorAll('main .card, main .hero-card, main .sc-bento').forEach((card, i) => {
+        if (card.parentElement && card.parentElement.closest('.card, .hero-card, .sc-bento')) return;
         card.style.setProperty('--i', Math.min(i, 12));
         card.classList.add('rise');
       });
       const fmt = (n, decimals, sep) => {
         const text = n.toFixed(decimals).replace('.', ',');
-        return sep ? text.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') : text;
+        return sep ? text.replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f') : text;
       };
-      // Any tile's plain number counts up too, on every page: the first
-      // bit of text of a .metric-value / .stat-value, when it is a number.
       document.querySelectorAll('.metric-value, .stat-value, .ring-value').forEach((el) => {
         if (el.querySelector('[data-count]')) return;
         const node = el.firstChild;
@@ -164,7 +330,7 @@
         if (!isFinite(target)) return;
         const decimals = (el.dataset.count.split('.')[1] || '').length;
         const sep = 'sep' in el.dataset;
-        const start = performance.now(), ms = 900;
+        const start = performance.now(), ms = 850;
         const tick = (now) => {
           const t = Math.min(1, (now - start) / ms);
           el.textContent = (el.dataset.sign || '') + fmt(target * (1 - Math.pow(1 - t, 3)), decimals, sep);
@@ -173,43 +339,11 @@
         requestAnimationFrame(tick);
       });
     })();
-    (() => {
-      const css = getComputedStyle(document.documentElement);
-      const v = (name) => css.getPropertyValue(name).trim();
-      Chart.defaults.color = v('--text-secondary');
-      Chart.defaults.borderColor = v('--grid');
-      Chart.defaults.font.family = "Inter, system-ui, -apple-system, 'Segoe UI', sans-serif";
-      Chart.defaults.font.size = 11;
-      // Every chart sits in a box of fixed height: fill its width too,
-      // instead of keeping a 2:1 shape (a 200 px box made it 400 px wide).
-      Chart.defaults.maintainAspectRatio = false;
-      // Crosshair-style hover: nearest x, no need to hit the mark.
-      Chart.defaults.interaction = { mode: 'index', intersect: false };
-      Object.assign(Chart.defaults.plugins.tooltip, {
-        backgroundColor: v('--surface-1-solid'),
-        titleColor: v('--text-primary'), bodyColor: v('--text-secondary'),
-        borderColor: v('--border'), borderWidth: 1,
-        cornerRadius: 10, padding: 10, boxPadding: 4,
-        usePointStyle: true,
-      });
-      Object.assign(Chart.defaults.plugins.legend.labels, {
-        usePointStyle: true, pointStyle: 'circle', boxWidth: 6,
-        boxHeight: 6,
-      });
-      // Series colors: fixed order, validated per mode (see :root).
-      window.CHART_COLORS = [
-        v('--chart-1'), v('--chart-2'), v('--chart-3'), v('--chart-4'),
-      ];
-    })();
   </script>
+
   <div id="xp-toasts" class="xp-toasts" aria-live="polite"></div>
+
   <script>
-    // A hover card never opens off-screen: the CSS anchors it by its
-    // tile's column, which a phone's narrow 4-column grid still defeats
-    // (the third tile's card ran 60 px past the edge). Measured when it
-    // opens, and nudged back inside (``translate``, which adds to the
-    // opening animation's transform and works whichever side the card
-    // is anchored on).
     (() => {
       const fit = (event) => {
         const host = event.target.closest && event.target.closest('.has-pop');
@@ -228,9 +362,6 @@
     })();
   </script>
   <script>
-    // Celebrations: confetti and "+XP" toasts, for a trophy or a quest.
-    // Nothing moves when the viewer asked for less motion; the toast
-    // still says what was won.
     (() => {
       const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
       window.scToast = (text, xp) => {
@@ -275,6 +406,45 @@
         };
         requestAnimationFrame(frame);
       };
+    })();
+  </script>
+  <script>
+    (() => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      }
+      const QUEUE_KEY = 'smartcoach.pending_done';
+      const flush = async () => {
+        if (!navigator.onLine) return;
+        let items = [];
+        try { items = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (e) { items = []; }
+        if (!Array.isArray(items) || !items.length) return;
+        const left = [];
+        for (const item of items) {
+          try {
+            const res = await fetch('/seance/done', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify(item),
+            });
+            if (res.ok) {
+              const data = await res.json().catch(() => ({}));
+              if (window.scToast) window.scToast(data.note || 'Séance hors-ligne synchronisée');
+            } else if (res.status >= 500) {
+              left.push(item);
+            }
+          } catch (e) {
+            left.push(item);
+          }
+        }
+        try {
+          if (left.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(left));
+          else localStorage.removeItem(QUEUE_KEY);
+        } catch (e) {}
+      };
+      window.addEventListener('online', flush);
+      flush();
     })();
   </script>
   {% if request.session.get("user_id") %}{% include "_assistant.html" %}{% endif %}
