@@ -158,6 +158,56 @@ def latest_training_load(
     return dict(row) if row else None
 
 
+def simulate_tomorrow_tsb(
+    conn: sqlite3.Connection,
+    user_id: int,
+    duration_min: int = 30,
+    levels=range(0, 11),
+    today: str | None = None,
+) -> dict:
+    """Preview tomorrow morning's CTL/ATL/TSB for rest vs training at each level.
+
+    Uses the latest row strictly before ``today`` (when given) as the start-of-day
+    EWMA baseline so previewing tonight's session stays deterministic.
+    """
+    if today:
+        base = conn.execute(
+            "SELECT local_date, ctl, atl, tsb FROM training_load "
+            "WHERE user_id = ? AND local_date < ? ORDER BY local_date DESC LIMIT 1",
+            (user_id, today),
+        ).fetchone()
+    else:
+        base = None
+    if base is None:
+        base = latest_training_load(conn, user_id)
+    ctl0 = float(base["ctl"]) if base and base["ctl"] is not None else 0.0
+    atl0 = float(base["atl"]) if base and base["atl"] is not None else 0.0
+
+    def _after(load: float) -> tuple[float, float, float]:
+        c = ctl0 + (load - ctl0) * _CTL_ALPHA
+        a = atl0 + (load - atl0) * _ATL_ALPHA
+        return round(c, 1), round(a, 1), round(c - a, 1)
+
+    _, _, rest_tsb = _after(0.0)
+    by_level: dict[int, dict] = {}
+    mins = max(10, int(duration_min or 30))
+    for lv in levels:
+        load = round(mins * (1.0 + lv / 10.0), 1)
+        c, a, tsb = _after(load)
+        by_level[int(lv)] = {
+            "load": load,
+            "ctl": c,
+            "atl": a,
+            "tsb": tsb,
+            "delta": round(tsb - rest_tsb, 1),
+        }
+    return {
+        "has_data": base is not None,
+        "rest_tsb": rest_tsb,
+        "by_level": by_level,
+    }
+
+
 if __name__ == "__main__":
     import tempfile
     from pathlib import Path

@@ -1838,14 +1838,20 @@ def user_session_values(
     shows up everywhere and survives every morning.
     """
     import custom_moves
+    import life_modes
 
-    equipment = exercise_library.equipment_for(conn, user_id)
+    equipment = exercise_library.equipment_for(conn, user_id, date)
     values = session_values(
         session_type, level, session_cap_min(conn, user_id), date, equipment,
     )
     circuit = (kettlebell_circuit(date, equipment)
                if session_type == "kettlebell" else "")
-    return custom_moves.apply(conn, user_id, session_type, values, circuit)
+    values = custom_moves.apply(conn, user_id, session_type, values, circuit)
+    if date:
+        injured = life_modes.injured_muscles(conn, user_id, date)
+        if injured:
+            values = life_modes.filter_session_for_injuries(values, injured, equipment)
+    return values
 
 
 def session_values(

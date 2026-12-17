@@ -727,9 +727,12 @@ KETTLEBELL_LADDERS = {
 # fmt: on
 
 
-def equipment_for(conn, user_id: int) -> dict:
+def equipment_for(conn, user_id: int, date: Optional[str] = None) -> dict:
     """The person's equipment from Settings (``{}`` = bodyweight only),
     and the kettlebell circuit they keep to, if only one.
+
+    When ``date`` falls inside an active travel period marked
+    ``bodyweight_only``, kettlebell equipment is omitted for that day.
 
     Returns:
         dict: ``kettlebell_kg`` (float) when a kettlebell weight is set;
@@ -739,6 +742,7 @@ def equipment_for(conn, user_id: int) -> dict:
         treadmill's steepest setting.
     """
     import db
+    import life_modes
 
     out = {}
     if db.get_setting(conn, user_id, "low_ceiling") == "1":
@@ -749,6 +753,10 @@ def equipment_for(conn, user_id: int) -> dict:
              or db.DEFAULT_SETTINGS["treadmill_max_incline_pct"]).replace(",", ".")))
     except ValueError:
         pass
+    if date:
+        travel = life_modes.active_travel(conn, user_id, date)
+        if travel and travel.get("bodyweight_only"):
+            return out
     only = (db.get_setting(conn, user_id, "kettlebell_circuits")
             or db.DEFAULT_SETTINGS["kettlebell_circuits"])
     if only in ("A", "B"):
