@@ -10,17 +10,25 @@
 #    4. docker compose run --rm -it smart_coach-worker claude setup-token
 #       -> paste the token into .env as CLAUDE_CODE_OAUTH_TOKEN
 #    5. docker compose run --rm -it smart_coach-worker python setup_garmin.py <account>
-#    6. docker compose up -d --build
+#    6. docker compose pull && docker compose up -d
+#       (ou `--build` pour construire l'image localement)
 # =============================================================================
 
 name: smart_coach
 
 services:
   smart_coach-web:
+    image: ghcr.io/lguerard/smart_coach:latest
     build: .
     container_name: smart_coach-web
     command: ["web"]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/login"]
+      interval: 1m
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     env_file: .env
     environment:
       TZ: ${TZ:-Europe/Paris}
@@ -66,6 +74,7 @@ services:
       - ./data/caddy:/data
 
   smart_coach-worker:
+    image: ghcr.io/lguerard/smart_coach:latest
     build: .
     container_name: smart_coach-worker
     command: ["cron-foreground"]
