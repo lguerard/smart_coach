@@ -1,19 +1,13 @@
 {% extends "base.html" %}
-{% from "_bodymap.html" import body_figure %}
 {% block title %}Aujourd'hui - Smart Coach{% endblock %}
 {% block container %}max-w-7xl{% endblock %}
 
-{# A number that counts up to its value (base.html), shown the same way
-   before and after: thin-space thousands, decimal comma. #}
 {% macro num(value) -%}
 {%- if value is number and value is not sameas true and value is not sameas false -%}
-<span data-count="{{ value }}"{{ ' data-sep' if value >= 1000 }}>{{ ('%.1f' % value) | replace('.', ',') if value is float else ('{:,}'.format(value) | replace(',', ' ') if value >= 1000 else value) }}</span>
+<span data-count="{{ value }}"{{ ' data-sep' if value >= 1000 }}>{{ ('%.1f' % value) | replace('.', ',') if value is float else ('{:,}'.format(value) | replace(',', ' ') if value >= 1000 else value) }}</span>
 {%- else -%}{{ value }}{%- endif -%}
 {%- endmacro %}
 
-{# Tile: icon + caption, big number. With a ``key`` from ``tiles``
-   (app._tile_week): the week as a sparkline, today against the 6 days
-   before, and a hover card (a tap on a phone) saying what it is. #}
 {% macro metric(ic, label, value, unit="", color="text-primary", key=None) %}
 {% set t = tiles.get(key) if key and tiles is defined else none %}
 {% set liters = key == 'hydration_ml_today' %}
@@ -23,16 +17,22 @@
                'stress_avg_level': 'stress'}.get(key) %}
 <div class="metric{{ ' has-pop' if t }}" style="--metric-color: var(--{{ color }});" {{ 'tabindex="0"' | safe if t }}{% if jump %} data-href="/trends#{{ jump }}"{% endif %}>
   <p class="caption">{{ icon(ic, 13) }}<span class="truncate">{{ label }}</span></p>
-  <p class="metric-value">{% if value is none %}<span style="color: var(--muted);">–</span>{% else %}{{ num(value) }}{% if unit %}<span class="metric-unit">{{ unit }}</span>{% endif %}{% endif %}{% if t and t.delta is defined and (t.delta | abs) >= 0.5 %}<span class="delta {{ 'good' if t.good else 'bad' }}">{{ '▲' if t.delta > 0 else '▼' }}{{ t.delta | abs | round | int }}</span>{% endif %}</p>
+  <p class="metric-value"><span{% if liters %} data-water-val{% endif %}>{% if value is none %}<span style="color: var(--muted);">–</span>{% else %}{{ num(value) }}{% if unit %}<span class="metric-unit">{{ unit }}</span>{% endif %}{% endif %}</span>{% if t and t.delta is defined and (t.delta | abs) >= 0.5 %}<span class="delta {{ 'good' if t.good else 'bad' }}">{{ '▲' if t.delta > 0 else '▼' }}{{ t.delta | abs | round | int }}</span>{% endif %}</p>
   {% if t and t.spark %}{{ sparkline(t.series) }}{% endif %}
+  {% if liters %}
+  <div class="flex items-center gap-1 mt-1.5">
+    <button type="button" class="sc-water-btn" data-water-add="250">+250 ml</button>
+    <button type="button" class="sc-water-btn" data-water-add="500">+500 ml</button>
+  </div>
+  {% endif %}
   {% if t %}
   <div class="pop" role="tooltip">
     {{ t.info }}
     {% if t.avg is not none %}<br>Moyenne des 6 jours d'avant :
     <strong>{{ ((t.avg / 1000) | round(1) | string | replace('.', ',')) ~ ' L' if liters else (t.avg | round | int) ~ ((' ' ~ unit) if unit else '') }}</strong>{% endif %}
     {% if t.delta is defined and (t.delta | abs) >= 0.5 %}<br>Aujourd'hui : <strong style="color: var(--{{ 'good' if t.good else 'warning' }});">{{ '+' if t.delta > 0 }}{{ t.delta | round | int }}</strong> {{ 'mieux que' if t.good else 'moins bien que' }} d'habitude.{% endif %}
-    {% if t.spark %}<br><span style="color: var(--muted);">La courbe : les 7 derniers jours.</span>{% endif %}
-    {% if jump %}<br><a class="pop-link" href="/trends#{{ jump }}">Voir 30 jours →</a>{% endif %}
+    {% if t.spark %}<br><span style="color: var(--muted);">Courbe : 7 derniers jours.</span>{% endif %}
+    {% if jump %}<br><a class="pop-link" href="/trends#{{ jump }}">Voir 30 jours {{ icon('arrow-right', 12) }}</a>{% endif %}
   </div>
   {% endif %}
 </div>
@@ -41,12 +41,12 @@
 {% block content %}
 
 {% if new_achievements_today %}
-<div class="card p-4" style="border-color: color-mix(in srgb, var(--yellow) 55%, transparent);">
+<div class="card p-4" style="border-color: color-mix(in srgb, var(--yellow) 55%, var(--border));">
   {% for a in new_achievements_today %}
-  <div class="flex items-center gap-3 {{ 'mt-2' if not loop.first }}">
-    <span class="text-2xl">{{ a.icon }}</span>
+  <div class="flex items-center gap-3 {{ 'mt-2.5' if not loop.first }}">
+    {{ medal_svg(a.tier, trophy_icon_name(a.key), True, 44) }}
     <div>
-      <p class="caption" style="color: var(--yellow);">Succès débloqué</p>
+      <p class="caption" style="color: var(--yellow);">Trophée débloqué aujourd'hui</p>
       <p class="text-sm font-semibold">{{ a.name_fr }}</p>
       <p class="text-xs" style="color: var(--muted);">{{ a.desc_fr }}</p>
     </div>
@@ -65,80 +65,120 @@
 {% set battery_drained = wellness.get("body_battery_drained") %}
 {% set stress_avg = wellness.get("stress_avg_level") %}
 
-{# ---------- Welcome band: who, today in one line, the week ---------- #}
+{# ---------- Frameless Hero Header & Click-Safe 7-Day Week Strip ---------- #}
 {% set done_week = week_strip | selectattr('state', 'equalto', 'done') | list | length %}
 {% set planned_week = week_strip | selectattr('state', 'in', ['done', 'missed', 'today', 'planned', 'unknown']) | rejectattr('icon', 'equalto', 'bed') | list | length %}
-<section class="welcome card p-4 sm:p-5">
-  <div class="min-w-0">
+<section class="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pt-1">
+  <div class="min-w-0 space-y-2">
     <p class="caption">{{ date_label }}</p>
-    <h1 class="welcome-title mt-1">{{ greeting }}{% if username %} <span class="grad-text">{{ username | capitalize }}</span>{% endif %}</h1>
-    <p class="text-sm mt-1.5" style="color: var(--text-secondary);">
+    <h1 class="welcome-title">{{ greeting }}{% if username %} {{ username | capitalize }}{% endif %}</h1>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      {% if streak >= 2 %}
+      <span class="streak has-pop" tabindex="0">
+        {{ icon('flame', 13) }} <span>{{ streak }} d'affilée</span>
+        <span class="pop left" role="tooltip"><strong>{{ streak }} séances prévues faites d'affilée.</strong><br>Les jours de repos ne comptent pas ; une séance manquée remet à zéro.</span>
+      </span>
+      {% endif %}
+      <a href="/achievements" class="sc-badge num hover:brightness-110 transition" style="background: var(--well); color: var(--text-primary); border: 1px solid var(--border);">
+        {{ icon('trophy', 13) }}
+        <span>Niv. {{ player_level.level }}</span>
+        <span style="color: var(--muted);">· {{ player_level.xp_into_level }}/{{ player_level.xp_for_next_level }} XP</span>
+      </a>
+      {% if active_travel is defined and active_travel %}
+      <a href="/programme" class="sc-badge hover:brightness-110 transition" style="background: color-mix(in srgb, var(--blue) 14%, transparent); color: var(--blue); border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent);">
+        {{ icon('plane', 12) }} Déplacement : {{ active_travel.label }}{% if active_travel.bodyweight_only %} · poids du corps{% endif %}
+      </a>
+      {% endif %}
+      {% if active_injuries is defined and active_injuries %}
+      <a href="/programme" class="sc-badge hover:brightness-110 transition" style="background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);">
+        {{ icon('bandage', 12) }} {{ active_injuries | map(attribute='label') | join(', ') }}
+      </a>
+      {% endif %}
+      <div class="relative inline-block">
+        <button id="btn-home-cust" type="button" class="btn btn-ghost btn-sm">{{ icon('sliders', 13) }} Personnaliser</button>
+        <div id="home-cust-pop" class="card p-3.5 hidden" style="position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; width: min(260px, calc(100vw - 2rem)); box-shadow: var(--pop-shadow); background: var(--surface-1-solid);">
+          <p class="caption mb-2">Sections de l'accueil</p>
+          <div id="home-cust-list" class="divide-y" style="border-color: var(--border);"></div>
+        </div>
+      </div>
       {% if entry %}
-        {% if tier == 'rest' %}Repos aujourd'hui{% elif tier == 'recovery' %}Marche de récupération aujourd'hui{% else %}{{ session_label_fr.get(entry.session_type, off_title) }} ce soir{% if entry.level is not none %}, niveau {{ entry.level }}{% endif %}{% endif %}{% if readiness is not none %} · forme <strong style="color: var(--text-primary);">{{ readiness }}</strong>{% endif %}{% if steps is not none %} · <strong style="color: var(--text-primary);">{{ '{:,}'.format(steps) | replace(',', ' ') }}</strong> pas{% endif %}
-      {% else %}Le coach n'a pas encore tourné aujourd'hui.{% endif %}
-    </p>
+      <span class="text-sm" style="color: var(--text-secondary);">
+        {% if tier == 'rest' %}Repos aujourd'hui{% elif tier == 'recovery' %}Marche de récupération{% else %}{{ session_label_fr.get(entry.session_type, off_title) }}{% if entry.level is not none %} · niv. {{ entry.level }}{% endif %}{% endif %}
+      </span>
+      {% endif %}
+    </div>
   </div>
-  <div class="min-w-0">
+
+  <div class="w-full lg:w-[440px] shrink-0">
     <div class="flex items-center justify-between mb-2">
       <p class="caption">Cette semaine</p>
-      <p class="text-xs num flex items-center gap-2" style="color: var(--muted);">
-        {% if streak >= 2 %}<span class="streak has-pop" tabindex="0">{{ icon('flame', 13) }}{{ streak }}
-          <span class="pop" role="tooltip" style="left: auto; right: 0; transform: none;"><strong>{{ streak }} séances prévues faites d'affilée.</strong><br>Les jours de repos ne comptent pas ; une séance manquée remet à zéro.</span></span>{% endif %}
-        <span><strong style="color: var(--text-primary);">{{ done_week }}</strong> / {{ planned_week }} séances</span></p>
+      <p class="text-xs num" style="color: var(--muted);">
+        <strong style="color: var(--text-primary);">{{ done_week }}</strong> / {{ planned_week }} séances
+      </p>
     </div>
     <ol class="week-strip" aria-label="La semaine">
       {% for d in week_strip %}
-      <li class="day has-pop is-{{ d.state }}{{ ' is-today' if d.today }}{{ ' can-act' if d.actions }}" tabindex="0" style="--day: var(--{{ d.colour }});">
+      <li class="day is-{{ d.state }}{{ ' is-today' if d.today }}{{ ' can-act' if d.actions }}"
+          tabindex="0"
+          role="button"
+          data-day-idx="{{ loop.index0 }}"
+          data-day-date="{{ d.date }}"
+          data-day-title="{{ d.name | capitalize }} {{ d.num }}"
+          data-day-label="{{ d.label }}"
+          data-day-state="{{ {'done': 'Faite', 'other': 'Autre chose que le plan', 'missed': 'Pas faite', 'rest': 'Repos', 'recovery': 'Marche de récupération', 'today': 'Aujourd\'hui', 'planned': 'Prévue', 'unknown': 'Le coach n\'a pas tourné ce jour-là'}[d.state] }}"
+          data-day-actions="{{ d.actions | join(',') if d.actions else '' }}"
+          style="--day: var(--{{ d.colour }});">
         <span class="day-letter">{{ d.letter }}</span>
-        <span class="day-dot">{% if d.state == 'done' %}{{ icon('check', 14) }}{% elif d.state == 'missed' %}{{ icon('x', 13) }}{% elif d.state in ('rest',) %}<span class="day-rest"></span>{% else %}{{ icon(d.icon, 14) }}{% endif %}</span>
-        <span class="day-num num">{{ d.num }}</span>
-        <span class="pop {{ 'left' if loop.index0 < 2 }}{{ ' interactive' if d.actions }}" role="tooltip" {% if loop.index0 >= 5 %}style="left: auto; right: 0; transform: none;"{% endif %}>
-          <strong>{{ d.name | capitalize }} {{ d.num }}</strong> · {{ d.label }}<br>
-          {{ {'done': 'Faite', 'other': 'Autre chose que le plan', 'missed': 'Pas faite', 'rest': 'Repos', 'recovery': 'Marche de récupération', 'today': "Aujourd'hui", 'planned': 'Prévue', 'unknown': "Le coach n'a pas tourné ce jour-là"}[d.state] }}
-          {% if d.actions %}
-          <form method="post" action="/missed" class="day-actions">
-            <input type="hidden" name="date" value="{{ d.date }}">
-            {% for a in d.actions %}
-            <button name="choice" value="{{ a }}" class="btn btn-sm {{ 'btn-primary' if a == 'nowatch' }}">{{ {'nowatch': 'Faite', 'none': 'Pas faite', 'tomorrow': 'Demain'}[a] }}</button>
-            {% endfor %}
-          </form>
-          {% endif %}
+        <span class="day-dot">
+          {% if d.state == 'done' %}{{ icon('check', 13) }}
+          {% elif d.state == 'missed' %}{{ icon('x', 12) }}
+          {% elif d.state in ('rest',) %}<span class="day-rest"></span>
+          {% else %}{{ icon(d.icon, 13) }}{% endif %}
         </span>
+        <span class="day-num num">{{ d.num }}</span>
       </li>
       {% endfor %}
     </ol>
   </div>
 </section>
 
-<div class="home-grid">
+<!-- Click-Safe Week Popover (positioned via JS on day click) -->
+<div id="week-pop" class="card p-3.5 hidden" style="position: fixed; z-index: 65; width: 256px; box-shadow: var(--pop-shadow); background: var(--surface-1-solid);"></div>
 
-  {# ---------- Centre: today's session and the coach ---------- #}
-  <section class="home-main space-y-4 min-w-0">
+{% if note %}
+<div class="card p-3.5 text-sm" style="border-color: var(--accent); color: var(--accent-text);">{{ note }}</div>
+{% elif planning_changed %}
+<div class="card p-4 text-sm flex flex-wrap items-center justify-between gap-3" style="border-color: color-mix(in srgb, var(--accent) 50%, var(--border));">
+  <span>Ton planning prévoit <strong>{{ planning_changed.now }}</strong> aujourd'hui, mais ce matin le coach a préparé <strong>{{ planning_changed.was }}</strong>.</span>
+  <form method="post" action="/replan"><button class="btn btn-primary btn-sm">{{ icon('refresh', 13) }} Refaire la séance du jour</button></form>
+</div>
+{% endif %}
+{% if is_sunday is defined and is_sunday %}
+<div class="card p-4 text-sm flex flex-wrap items-center justify-between gap-3" style="border-color: color-mix(in srgb, var(--accent) 45%, var(--border));">
+  <span class="inline-flex items-center gap-2">{{ icon('bar-chart', 16) }} <strong>Bilan de la semaine disponible</strong> — synthèse des 7 derniers jours, PR et recommandations.</span>
+  <a href="/bilan" class="btn btn-primary btn-sm">Voir le bilan {{ icon('arrow-right', 13) }}</a>
+</div>
+{% endif %}
 
-    {% if note %}
-    <div class="card p-3 text-sm" style="border-color: var(--accent); color: var(--accent-text);">{{ note }}</div>
-    {% elif planning_changed %}
-    <div class="card p-4 text-sm flex flex-wrap items-center justify-between gap-2" style="border-color: color-mix(in srgb, var(--accent) 50%, transparent);">
-      <span>Ton planning prévoit <strong>{{ planning_changed.now }}</strong> aujourd'hui, mais ce matin le coach a préparé <strong>{{ planning_changed.was }}</strong>.</span>
-      <form method="post" action="/replan"><button class="btn btn-primary btn-sm">{{ icon('refresh', 13) }} Refaire la séance du jour</button></form>
-    </div>
-    {% endif %}
-
-    {# ---------- To do: every question waiting for an answer, in one card ---------- #}
-    {% set todo_count = (1 if ask_sleep and not sleep_felt else 0) + (1 if pending_feedback else 0)
-                        + (1 if progress_offer else 0) + (1 if heavier_bell and not progress_offer else 0) %}
-    {% if todo_count or ask_sleep %}
-    <div class="card p-4 todo-card {{ 'all-done' if not todo_count }}">
-      <div class="flex items-center justify-between gap-2">
-        <h2 class="card-title">{{ icon('check', 16) }} {{ 'À faire' if todo_count else 'Tout est à jour' }}</h2>
-        {% if todo_count %}<span class="todo-count num">{{ todo_count }}</span>{% endif %}
-      </div>
-      <div class="todo-list">
+{% set hl = home_layout if home_layout is defined else {'order': ['todo', 'session', 'biometrics', 'tags', 'bottom'], 'hidden': []} %}
+<div id="home-sections" class="flex flex-col gap-5">
+{# ---------- Unified À faire maintenant ---------- #}
+{% set todo_count = (1 if ask_sleep and not sleep_felt else 0) + (due_meds | length) + (1 if pending_feedback else 0)
+                    + (1 if progress_offer else 0) + (1 if heavier_bell and not progress_offer else 0) %}
+<div data-home-card="todo" style="order: {{ hl.order.index('todo') }}"{% if 'todo' in hl.hidden or not (todo_count or ask_sleep) %} hidden{% endif %}>
+{% if todo_count or ask_sleep %}
+<section class="card p-5 todo-card {{ 'all-done' if not todo_count }}">
+  <div class="flex items-center justify-between gap-2">
+    <h2 class="card-title">{{ icon('check', 16) }} {{ 'À faire maintenant' if todo_count else 'Tout est à jour pour aujourd\'hui' }}</h2>
+    {% if todo_count %}<span class="todo-count num">{{ todo_count }}</span>{% endif %}
+  </div>
+  <div class="todo-list">
     {% if ask_sleep %}
     <div class="todo-item {{ 'is-done' if sleep_felt }}" id="sommeil">
       <form method="post" action="/sleep" class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm font-semibold">{{ icon('moon', 15) }}
-          {% if sleep_felt %}Ta nuit : {{ {'good': 'bien dormi', 'ok': 'nuit normale', 'bad': 'mal dormi'}[sleep_felt] }}{% else %}Comment as-tu dormi ?{% endif %}</p>
+          {% if sleep_felt %}Ta nuit : {{ {'good': 'bien dormi', 'ok': 'nuit normale', 'bad': 'mal dormi'}[sleep_felt] }}{% else %}Comment as-tu dormi ?{% endif %}
+        </p>
         <div class="seg" role="group" aria-label="Ta nuit">
           {% for value, label in [("bad", "Mal"), ("ok", "Normal"), ("good", "Bien")] %}
           <button name="rating" value="{{ value }}" aria-pressed="{{ 'true' if sleep_felt == value else 'false' }}">{{ label }}</button>
@@ -153,6 +193,25 @@
     </div>
     {% endif %}
 
+    {% for d in due_meds %}
+    <div class="todo-item flex flex-wrap items-center justify-between gap-2">
+      <div class="min-w-0">
+        <p class="text-sm font-semibold flex items-center gap-2">
+          <span style="color: var(--orange);">{{ icon('pill', 15) }}</span>
+          <span>{{ d.name }}{% if d.dose %} <span class="font-normal text-xs" style="color: var(--muted);">· {{ d.dose }}</span>{% endif %}</span>
+          <span class="chip num" style="--chip: var(--orange);">{{ d.slot }}</span>
+        </p>
+        <p class="text-xs mt-0.5" style="color: var(--muted);">Prise prévue maintenant · <a href="/medicaments" class="link">voir tout le planning</a></p>
+      </div>
+      <form method="post" action="/medicaments/{{ d.med_id }}/mark" class="flex gap-1.5">
+        <input type="hidden" name="slot" value="{{ d.slot }}">
+        <input type="hidden" name="next" value="home">
+        <button name="status" value="taken" class="btn btn-primary btn-sm">{{ icon('check', 12) }} Pris</button>
+        <button name="status" value="skipped" class="btn btn-sm">Sauter</button>
+      </form>
+    </div>
+    {% endfor %}
+
     {% if pending_feedback %}
     <div class="todo-item">
       <p class="text-sm font-semibold">
@@ -161,8 +220,7 @@
         du {{ pending_feedback.date[8:10] }}/{{ pending_feedback.date[5:7] }} ?
       </p>
       <p class="text-xs mt-1" style="color: var(--muted);">
-        Ta réponse pèse sur le niveau des prochaines séances de ce type —
-        c'est le seul signal qui vienne de toi et pas d'un capteur.
+        Ta réponse pèse sur le niveau des prochaines séances de ce type — c'est le seul signal qui vienne de toi et pas d'un capteur.
         <a href="/sessions#notes" class="link">Noter un autre jour</a>
       </p>
       <form method="post" action="/feedback" class="grid grid-cols-3 gap-2 mt-3">
@@ -186,7 +244,7 @@
     </div>
     {% endif %}
 
-{% if progress_offer %}
+    {% if progress_offer %}
     {% set po = progress_offer %}
     <div class="todo-item text-sm" id="progression">
       <p class="card-title">{{ icon('kettlebell', 16) }} Trop facile : plus lourd ou plus long ?</p>
@@ -198,12 +256,12 @@
         <input type="hidden" name="date" value="{{ po.date }}">
         <input type="hidden" name="type" value="{{ po.type }}">
         {% if po.longer %}
-        <button name="choice" value="longer" class="btn py-2" style="display: block; height: auto; text-align: left; white-space: normal;">
+        <button name="choice" value="longer" class="btn py-2.5" style="display: block; height: auto; text-align: left; white-space: normal; border-radius: 14px;">
           <span class="font-semibold block">Plus longue</span>
           <span class="text-xs font-normal block mt-0.5" style="color: var(--text-secondary);">{{ po.longer.text }}, même kettlebell de {{ '%g' % po.heavier.from_kg }} kg</span>
         </button>
         {% endif %}
-        <button name="choice" value="heavier" class="btn py-2" style="display: block; height: auto; text-align: left; white-space: normal;">
+        <button name="choice" value="heavier" class="btn py-2.5" style="display: block; height: auto; text-align: left; white-space: normal; border-radius: 14px;">
           <span class="font-semibold block">Plus lourde : {{ '%g' % po.heavier.to_kg }} kg</span>
           <span class="text-xs font-normal block mt-0.5" style="color: var(--text-secondary);">Pour toutes les séances avec kettlebell, si tu as ce poids ; les niveaux redescendent{% if po.heavier.levels %} ({{ po.heavier.levels | join(', ') }}){% endif %} pour démarrer en douceur.</span>
         </button>
@@ -212,7 +270,7 @@
     </div>
     {% endif %}
 
-{% if heavier_bell and not progress_offer %}
+    {% if heavier_bell and not progress_offer %}
     <div class="todo-item text-sm">
       <p class="card-title">{{ icon('kettlebell', 16) }} Tu plafonnes à {{ '%g' % heavier_bell.current }} kg</p>
       <p class="text-xs mt-1" style="color: var(--text-secondary);">
@@ -222,29 +280,34 @@
       </p>
     </div>
     {% endif %}
-      </div>
-    </div>
-    {% endif %}
+  </div>
+</section>
+{% endif %}
+</div> {# end data-home-card="todo" #}
 
-    {% if not entry %}
-    <div class="card p-6 text-center">
-      <p class="caption mb-2">{{ date_label }}</p>
-      <p class="text-sm" style="color: var(--text-secondary);">
-        Le coach n'a pas encore tourné aujourd'hui. Reviens après le
-        passage du cron du matin.
-      </p>
-    </div>
-    {% else %}
+<div data-home-card="session" style="order: {{ hl.order.index('session') }}"{% if 'session' in hl.hidden %} hidden{% endif %}>
+{% if not entry %}
+<div class="card p-6 text-center">
+  <p class="caption mb-2">{{ date_label }}</p>
+  <p class="text-sm" style="color: var(--text-secondary);">
+    Le coach n'a pas encore tourné aujourd'hui. Reviens après le passage du cron du matin.
+  </p>
+</div>
+{% else %}
 
-    {% set status_var = 'good' if entry.status == 'green' else 'warning' if entry.status == 'yellow' else 'critical' %}
-    {% set kind = 'rest' if tier == 'rest' else 'recovery' if tier == 'recovery' else entry.session_type %}
-    {% set walk = 'Marche active en pente' if values and values.incline_pct else 'Marche de récupération' %}
-    {% set title = 'Repos' if tier == 'rest' else walk if tier == 'recovery' else session_label_fr.get(entry.session_type, off_title) %}
-    <div class="hero-card p-5 sm:p-6" style="--hero-tint: color-mix(in srgb, var(--{{ status_var }}) 16%, transparent); --hero-color: var(--{{ status_var }});">
-      <div class="flex items-center justify-between gap-2 mb-3">
+{# ---------- ROW 1 (7:5 Bento): Session Hero | Editorial Coach Note ---------- #}
+<div class="sc-grid-7-5">
+  {% set status_var = 'good' if entry.status == 'green' else 'warning' if entry.status == 'yellow' else 'critical' %}
+  {% set kind = 'rest' if tier == 'rest' else 'recovery' if tier == 'recovery' else entry.session_type %}
+  {% set walk = 'Marche active en pente' if values and values.incline_pct else 'Marche de récupération' %}
+  {% set title = 'Repos' if tier == 'rest' else walk if tier == 'recovery' else session_label_fr.get(entry.session_type, off_title) %}
+
+  <section class="hero-card p-6 flex flex-col justify-between" style="--hero-tint: color-mix(in srgb, var(--{{ status_var }}) 15%, transparent);">
+    <div>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
         <p class="caption">Séance du jour</p>
         {% if entry.status %}
-        <span class="chip-{{ entry.status }} text-xs font-semibold px-2.5 py-1 rounded-full has-pop" tabindex="0">
+        <span class="chip-{{ entry.status }} text-xs font-semibold px-3 py-1 rounded-full has-pop" tabindex="0">
           <span class="live-dot"></span>{{ status_label_fr[entry.status] }}
           <span class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">
             {% if entry.status == 'green' %}<strong>Vert</strong> : tout va bien, la séance peut monter d'un cran.
@@ -256,59 +319,69 @@
         {% endif %}
       </div>
 
-      <div class="flex items-center gap-4">
+      <div class="flex flex-wrap sm:flex-nowrap items-center gap-5">
         {% if readiness is not none %}
-        <div class="ring has-pop" tabindex="0" style="--size: 92px; --pct: {{ readiness }}; --ring-color: var(--{{ status_var }}); --ring-hole: var(--surface-1);">
-          <div class="ring-inner">
-            <span class="ring-value" style="font-size: 1.6rem;">{{ num(readiness) }}</span>
-            <span class="ring-label">forme</span>
-          </div>
-          <span class="pop left" role="tooltip"><strong>Forme {{ readiness }}/100</strong> : disponibilité à l'effort selon Garmin (sommeil, VFC, charge des derniers jours).
-            {% if tiles and tiles.training_readiness_score.avg is not none %}<br>Moyenne de la semaine : <strong>{{ tiles.training_readiness_score.avg | round | int }}</strong>.{% endif %}</span>
+        <div class="has-pop shrink-0" tabindex="0">
+          {{ dial_svg(readiness, num(readiness), 'forme', '--' ~ status_var, 118) }}
+          <span class="pop left" role="tooltip">
+            <strong>Forme {{ readiness }}/100</strong> : disponibilité à l'effort selon Garmin (sommeil, VFC, charge des derniers jours).
+            {% if tiles and tiles.training_readiness_score.avg is not none %}<br>Moyenne de la semaine : <strong>{{ tiles.training_readiness_score.avg | round | int }}</strong>.{% endif %}
+          </span>
         </div>
         {% endif %}
+
         <div class="flex-1 min-w-0">
           <div class="flex flex-wrap items-center gap-1.5">
             {{ session_badge(kind, 'Ce soir' if tier == 'train' else "Aujourd'hui") }}
             {% if in_deload and tier == 'train' %}
-            <span class="badge" style="--badge: var(--violet);">{{ icon('shield', 14) }}deload</span>
+            <span class="badge" style="--badge: var(--violet);">{{ icon('shield', 13) }} deload</span>
             {% endif %}
           </div>
           <h2 class="hero-title mt-2">{{ title }}</h2>
           {% if tier != 'train' and entry.session_type %}
-          <p class="text-sm" style="color: var(--text-secondary);">à la place de {{ off_title }} (annulé)</p>
+          <p class="text-sm mt-1" style="color: var(--text-secondary);">à la place de {{ off_title }} (annulé)</p>
           {% endif %}
           {% if entry.level is not none and tier == 'train' %}
-          <form method="post" action="/today/level" class="flex items-center gap-1.5 text-sm mt-2" style="color: var(--text-secondary);">
-            Niveau
-            <input name="level" type="number" min="0" max="10" value="{{ entry.level }}"
-              class="w-14 rounded-lg border px-2 py-1 text-sm text-right font-semibold"
-              style="border-color: var(--border); color: var(--text-primary);">
-            /10
-            <button type="submit" class="btn btn-primary btn-sm ml-1">OK</button>
+          <form method="post" action="/today/level" class="flex flex-wrap items-center gap-2 text-sm mt-3">
+            <span style="color: var(--text-secondary);">Niveau</span>
+            <div class="inline-flex items-center rounded-full p-0.5" style="background: var(--well); border: 1px solid var(--border);">
+              <button type="button" data-lvl-step="-1" class="w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/10 font-semibold">−</button>
+              <input id="today-level-input" name="level" type="number" min="0" max="10" value="{{ entry.level }}"
+                class="w-10 text-center bg-transparent border-0 text-sm font-bold num focus:outline-none">
+              <button type="button" data-lvl-step="1" class="w-7 h-7 rounded-full flex items-center justify-center hover:bg-white/10 font-semibold">+</button>
+            </div>
+            <span class="text-xs" style="color: var(--muted);">/10</span>
+            <button type="submit" class="btn btn-primary btn-sm">Appliquer</button>
           </form>
+          {% if tsb_sim is defined and tsb_sim.has_data %}
+          {% set cur_tsb = tsb_sim.by_level.get(entry.level | int) or tsb_sim.by_level.get(entry.level | string) %}
+          <p id="tsb-sim-pill" class="text-xs mt-2 num" style="color: var(--muted);">
+            Demain si séance niv. {{ entry.level }} : TSB {{ '%+.1f' % cur_tsb.tsb if cur_tsb else '–' }} ({{ '%+.1f' % cur_tsb.delta if cur_tsb else '0' }} vs repos)
+          </p>
+          {% endif %}
           {% endif %}
         </div>
       </div>
 
       {% if tier != 'train' and tier_reasons %}
-      <p class="text-xs mt-3" style="color: var(--muted);"><span class="caption">Pourquoi</span> · {{ tier_reasons | join(' ; ') }}</p>
+      <p class="text-xs mt-4" style="color: var(--muted);"><span class="caption">Pourquoi</span> · {{ tier_reasons | join(' ; ') }}</p>
       {% endif %}
       {% if level_reason and tier == 'train' %}
-      <p class="text-xs mt-3" style="color: var(--muted);"><span class="caption">Pourquoi</span> · {{ level_reason }}</p>
+      <p class="text-xs mt-4" style="color: var(--muted);"><span class="caption">Pourquoi</span> · {{ level_reason }}</p>
       {% endif %}
       {% if description %}
-      <p class="text-sm mt-3 p-3 rounded-lg" style="background: var(--surface-2); color: var(--text-secondary);">
+      <p class="text-sm mt-3 p-3.5 rounded-2xl" style="background: var(--well); color: var(--text-secondary);">
         {% if tier == 'train' %}{{ description.split(': ', 1)[1].split(' (statut')[0] }}{% else %}{{ description }}{% endif %}
       </p>
       {% endif %}
+
       {% if anyway %}
-      <div class="mt-3 p-3 rounded-lg text-sm flex flex-wrap items-center justify-between gap-2" style="background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));">
+      <div class="mt-3 p-3.5 rounded-2xl text-sm flex flex-wrap items-center justify-between gap-2" style="background: var(--accent-soft);">
         <span>{{ icon('check', 14) }} Tu fais quand même ta séance : <strong>{{ session_label_fr_map.get(anyway.session_type, anyway.session_type) }} niveau {{ anyway.level }}</strong>.</span>
         <div class="flex flex-wrap gap-2">
           <form method="post" action="/today/anyway">
             <input type="hidden" name="action" value="send">
-            <button class="btn btn-sm" title="Si la montre ne l'a pas reçue">{{ icon('refresh', 13) }} Renvoyer sur la montre</button>
+            <button class="btn btn-sm" title="Si la montre ne l'a pas reçue">{{ icon('watch', 13) }} Renvoyer sur la montre</button>
           </form>
           <form method="post" action="/today/anyway">
             <input type="hidden" name="action" value="cancel">
@@ -317,37 +390,52 @@
         </div>
       </div>
       {% elif anyway_offer %}
-      <div class="mt-3 p-3 rounded-lg text-sm" style="background: var(--surface-2);">
+      <div class="mt-3 p-3.5 rounded-2xl text-sm" style="background: var(--well);">
         <p style="color: var(--text-secondary);">
           {% if anyway_offer.kind == 'lighter' %}Le coach a allégé la séance (niveau {{ anyway_offer.coach_level }} au lieu de {{ anyway_offer.level }}).
           {% else %}Le coach conseille {{ 'du repos' if anyway_offer.kind == 'rest' else 'une marche' }} aujourd'hui.{% endif %}
           Tu te sens bien et tu veux faire ta séance normale quand même ?
         </p>
-        <form method="post" action="/today/anyway" class="mt-2">
+        <form method="post" action="/today/anyway" class="mt-2.5">
           <input type="hidden" name="action" value="send">
-          <button class="btn btn-sm">{{ icon('refresh', 13) }} Envoyer {{ anyway_offer.label | lower }} niveau {{ anyway_offer.level }} sur la montre</button>
+          <button class="btn btn-sm">{{ icon('watch', 13) }} Envoyer {{ anyway_offer.label | lower }} niveau {{ anyway_offer.level }} sur la montre</button>
         </form>
         <p class="text-xs mt-1.5" style="color: var(--muted);">Le conseil du coach ne change pas. Si tu te sens malade ou fiévreux, mieux vaut te reposer.</p>
       </div>
       {% endif %}
+    </div>
+
+    <div class="mt-5 pt-4 flex flex-wrap items-center gap-2.5" style="border-top: 1px solid var(--border);">
       {% if tier in ('train', 'recovery') or anyway %}
-      <a href="/seance" class="btn btn-primary mt-3 w-full sm:w-auto" style="padding: 0.6rem 1.1rem;">{{ icon('zap', 15) }} Faire la séance guidée</a>
-      <p class="text-[11px] mt-1" style="color: var(--muted);">Sans la montre : chaque exercice à l'écran, minuteur et repos compris.</p>
-      {% endif %}
-      {% if cal_note %}
-      <p class="text-xs mt-2" style="color: var(--yellow);">{{ cal_note }}</p>
-      {% endif %}
-      {% if pushed %}
-      <p class="text-xs mt-2" style="color: var(--accent-text);">{{ pushed }}</p>
+      <a href="/seance" class="btn btn-primary">{{ icon('play', 14) }} Faire la séance guidée</a>
       {% endif %}
       {% if tier == 'train' and values and values.variants %}
-      <details class="mt-3 text-sm">
-        <summary class="cursor-pointer text-xs font-medium link">Les mouvements de ce soir</summary>
-        <ul class="mt-2 divide-y" style="border-color: var(--border);">
-          {% for slot, v in values.variants.items() %}
-          <li class="py-2 flex gap-3" style="border-color: var(--border);">
-            {{ move_art(v.key, 64, v.name) }}
-            <div class="min-w-0 flex-1">
+      <form method="post" action="/programme/push" class="inline-flex">
+        <input type="hidden" name="next" value="home">
+        <button class="btn">{{ icon('watch', 14) }} Envoyer sur la montre</button>
+      </form>
+      <a href="/programme" class="btn">{{ icon('kettlebell', 14) }} Modifier</a>
+      {% endif %}
+    </div>
+
+    {% if cal_note %}
+    <p class="text-xs mt-2.5" style="color: var(--yellow);">{{ cal_note }}</p>
+    {% endif %}
+    {% if pushed %}
+    <p class="text-xs mt-2.5" style="color: var(--accent-text);">{{ pushed }}</p>
+    {% endif %}
+
+    {% if tier == 'train' and values and values.variants %}
+    <details class="mt-4 text-sm fold">
+      <summary class="cursor-pointer text-xs font-medium link list-none inline-flex items-center gap-1.5">
+        <span>Les mouvements de ce soir ({{ values.variants | length }})</span>
+        <span class="fold-chevron">{{ icon('chevron-down', 12) }}</span>
+      </summary>
+      <ul class="mt-3 divide-y" style="border-color: var(--border);">
+        {% for slot, v in values.variants.items() %}
+        <li class="py-2.5 flex gap-3 items-center" style="border-color: var(--border);">
+          {{ move_art(v.key, 60, v.name) }}
+          <div class="min-w-0 flex-1">
             <div class="flex items-baseline justify-between gap-3">
               <span class="font-medium">{{ v.name }}</span>
               <span class="num text-sm font-semibold shrink-0" style="color: var(--accent-text);">{{ values[slot] }}{{ ' s' if slot.endswith('_sec') }}</span>
@@ -356,51 +444,49 @@
             {% if v.range or v.next %}
             <p class="text-xs" style="color: var(--muted);">{% if v.range %}plage {{ v.range[0] }}-{{ v.range[1] }}{% endif %}{% if v.range and v.next %} · {% endif %}{% if v.next %}ensuite : {{ v.next }}{% endif %}</p>
             {% endif %}
-            </div>
-          </li>
-          {% endfor %}
-        </ul>
-        {% if values.finisher %}
-        <p class="text-xs mt-1" style="color: var(--text-secondary);"><span class="caption">À la fin</span> ·
-          {% for f in values.finisher %}{{ f.name }} {{ f.amount }}{{ ' s' if f.unit == 'sec' else '' }}{{ ', ' if not loop.last }}{% endfor %}</p>
-        {% endif %}
-        <div class="flex flex-wrap items-center gap-3 mt-2">
-          <a href="/programme" class="text-xs link">Modifier mon programme</a>
-          <form method="post" action="/programme/push">
-            <input type="hidden" name="next" value="home">
-            <button class="btn btn-sm">{{ icon('refresh', 13) }} Envoyer sur la montre</button>
-          </form>
-        </div>
-      </details>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if values.finisher %}
+      <p class="text-xs mt-2" style="color: var(--text-secondary);"><span class="caption">À la fin</span> ·
+        {% for f in values.finisher %}{{ f.name }} {{ f.amount }}{{ ' s' if f.unit == 'sec' else '' }}{{ ', ' if not loop.last }}{% endfor %}</p>
       {% endif %}
-    </div>
+    </details>
+    {% endif %}
+  </section>
 
-    <div class="card p-5">
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="card-title">{{ icon('message', 16) }} Message du coach</h2>
-        <div class="flex items-center gap-2">
-        <button type="button" data-assistant-open class="btn btn-sm" title="Poser une question au coach (modèle local)">
-          {{ icon('message', 14) }}<span>{{ 'Demander au coach' if assistant.lang != 'en' else 'Ask the coach' }}</span>
-        </button>
-        <button
-          hx-post="/regenerate" hx-target="#coach-message" hx-swap="outerHTML"
-          hx-indicator="#regen-spinner" class="btn btn-sm" title="Réécrire le message">
-          {{ icon('refresh', 14) }}<span class="hidden sm:inline">Réécrire</span>
-        </button>
+  <!-- Right 5-col: Editorial Coach Brief -->
+  <section class="card p-6 flex flex-col justify-between">
+    <div>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <h2 class="card-title">{{ icon('sparkles', 16) }} Message du coach</h2>
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-assistant-open class="btn btn-sm" title="Poser une question au coach (modèle local)">
+            {{ icon('message', 13) }} <span>{{ 'Demander au coach' if assistant.lang != 'en' else 'Ask the coach' }}</span>
+          </button>
+          <button hx-post="/regenerate" hx-target="#coach-message" hx-swap="outerHTML"
+                  hx-indicator="#regen-spinner" class="btn btn-sm" title="Réécrire le message">
+            {{ icon('refresh', 13) }} <span class="hidden sm:inline">Réécrire</span>
+          </button>
         </div>
       </div>
       {% include "_message.html" %}
       <p id="regen-spinner" class="htmx-indicator text-xs mt-2" style="color: var(--muted);">
-        Génération en cours...
+        Génération en cours…
       </p>
-      <details id="donnees-hier" class="mt-3 text-sm">
-        <summary class="cursor-pointer text-xs font-medium link">{{ icon('refresh', 12) }} Mauvaises données ?</summary>
+    </div>
+
+    <div class="mt-4 pt-3 space-y-2.5" style="border-top: 1px solid var(--border);">
+      <details id="donnees-hier" class="text-sm fold">
+        <summary class="cursor-pointer text-xs font-medium link list-none inline-flex items-center gap-1.5">
+          {{ icon('refresh', 12) }} Mauvaises données d'hier ?
+        </summary>
         <p class="text-xs mt-2" style="color: var(--text-secondary);">
           Le message a été écrit avec ce que Health Connect avait de tes repas d'hier
           {% if yesterday_food.calories_kcal is defined %}: <strong>{{ yesterday_food.calories_kcal }} kcal</strong>,
           {{ yesterday_food.protein_g | round | int }} g de protéines{% else %}: rien{% endif %}.
-          MyFitnessPal dit autre chose ? Tape ses totaux d'hier : la journée est corrigée,
-          le message réécrit et renvoyé sur ton téléphone.
+          MyFitnessPal dit autre chose ? Tape ses totaux d'hier : la journée est corrigée et le message réécrit.
         </p>
         <form method="post" action="/repas/correction" class="grid grid-cols-2 gap-2 mt-2 items-end">
           <input type="hidden" name="date" value="{{ yesterday_date }}">
@@ -408,59 +494,317 @@
           {% for name, label in [('calories', 'kcal'), ('protein_g', 'Protéines (g)'), ('carbs_g', 'Glucides (g)'), ('fat_g', 'Lipides (g)')] %}
           <label class="text-xs grid gap-1 min-w-0">{{ label }}
             <input type="number" name="{{ name }}" step="1" min="0" inputmode="decimal" {{ 'required' if name == 'calories' }}
-              class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm num" style="border-color: var(--border); background: var(--surface-1);">
+              class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm num" style="border-color: var(--border);">
           </label>
           {% endfor %}
           <button class="btn btn-primary btn-sm col-span-2">Corriger hier et réécrire le message</button>
         </form>
       </details>
-      <script>
-        // Opened from the morning notification's "Mauvaises donnees" button.
-        const openWrongData = () => {
-          const box = document.getElementById('donnees-hier');
-          if (location.hash === '#donnees-hier' && box) {
-            box.open = true; box.scrollIntoView({ block: 'center' });
-          }
-        };
-        openWrongData();
-        window.addEventListener('hashchange', openWrongData);
-      </script>
-      <a href="/messages" class="text-xs link mt-3 inline-block">{{ icon('message', 12) }} Tous les messages envoyés</a>
+      <div class="flex items-center justify-between text-xs">
+        <a href="/messages" class="link inline-flex items-center gap-1">{{ icon('mail', 12) }} Historique des messages {{ icon('arrow-right', 11) }}</a>
+      </div>
+    </div>
+  </section>
+</div>
+{% endif %}
+</div> {# end data-home-card="session" #}
+
+{# ---------- ROW 2 (7:5 Bento): Biometrics & Signals | Progression du jour ---------- #}
+<div data-home-card="biometrics" style="order: {{ hl.order.index('biometrics') }}"{% if 'biometrics' in hl.hidden %} hidden{% endif %}>
+<div class="sc-grid-7-5">
+  <section class="card p-5 space-y-4">
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="card-title">{{ icon('activity', 16) }} Biométrie &amp; signaux</h2>
+      <a href="/trends" class="text-xs link inline-flex items-center gap-1">30 jours {{ icon('arrow-right', 12) }}</a>
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      {{ metric('footprints', 'Pas', steps, '', 'orange', 'steps_today') }}
+      {{ metric('heart-pulse', 'FC repos', rhr, 'bpm', 'red', 'resting_hr') }}
+      {{ metric('moon', 'Sommeil', sleep_score, '/100', 'violet', 'sleep_score') }}
+      {{ metric('droplet', 'Hydratation', (hydration / 1000) | round(1) if hydration is not none else none, 'L', 'blue', 'hydration_ml_today') }}
+      {% if readiness is not none or hrv is not none or battery_charged is not none or stress_avg is not none %}
+      {{ metric('zap', 'Récupération', readiness, '/100', 'green', 'training_readiness_score') }}
+      {{ metric('activity', 'VFC', (hrv | round | int) if hrv is not none else none, 'ms', 'magenta', 'hrv_last_night_avg') }}
+      {{ metric('battery', 'Batterie', ('+' ~ battery_charged ~ ' / −' ~ (battery_drained or 0)) if battery_charged is not none else none, '', 'aqua', 'body_battery_charged') }}
+      {{ metric('gauge', 'Stress', stress_avg, '/100', 'yellow', 'stress_avg_level') }}
+      {% endif %}
+    </div>
+
+    {% if status_signals %}
+    <div class="pt-3" style="border-top: 1px solid var(--border);">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <p class="caption">Signaux de préparation</p>
+        {% if assistant.enabled and entry and entry.status %}
+        {% set colour = {'green': 'vert', 'yellow': 'jaune', 'red': 'rouge'}.get(entry.status, entry.status) %}
+        <button type="button" class="text-xs link inline-flex items-center gap-1" data-assistant-open
+                data-assistant-question="Pourquoi je suis en {{ colour }} aujourd'hui ?">
+          {{ icon('sparkles', 12) }} Pourquoi {{ colour }} ?
+        </button>
+        {% endif %}
+      </div>
+      <div class="grid sm:grid-cols-2 gap-1.5">
+        {% for s in status_signals %}
+        <div class="sc-tile px-3 py-2 flex items-center justify-between gap-2 text-xs">
+          <span class="flex items-center gap-2 font-medium">
+            <span class="inline-block w-2 h-2 rounded-full" style="background: var(--{{ 'good' if s.vote == 'green' else 'warning' if s.vote == 'yellow' else 'critical' }});"></span>
+            {{ s.label }}
+          </span>
+          <span style="color: var(--muted);">{{ s.detail }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      <details class="fold mt-2.5">
+        <summary class="text-xs link cursor-pointer">Comment c'est calculé ?</summary>
+        <p class="text-xs mt-1.5" style="color: var(--muted);">
+          Vert quand rien n'est rouge et que peu de signaux sont moyens (batterie et stress comptent pour moitié) ;
+          rouge sur une FC de repos ou une VFC alarmante, deux « trop dure », ou deux signaux rouges.
+          Même un jour jaune, la séance monte après {{ steady_sessions }} séances faites sans difficulté, ou une notée « trop facile ».
+          {% if status_signals | length < 4 %} Calculé sur {{ status_signals | length }} signal{{ "s" if status_signals | length > 1 }} seulement.{% endif %}
+        </p>
+      </details>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card p-5 space-y-5">
+    {% if target_rows %}
+    <div>
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <h2 class="card-title">{{ icon('target', 16) }} Objectifs du jour</h2>
+        <a href="/repas" class="text-xs link inline-flex items-center gap-1">Repas {{ icon('arrow-right', 12) }}</a>
+      </div>
+      <div class="space-y-2.5">
+        {% for row in target_rows %}
+        {% set pct = (100 * row.actual / row.target) | round %}
+        {% set fill = 'var(--green)' if pct >= 100 else 'var(--accent)' %}
+        {% set left = (row.target - row.actual) | round | int %}
+        <div class="has-pop" tabindex="0" data-target-row="{{ row.label }}">
+          <div class="flex items-baseline justify-between text-xs mb-1">
+            <span class="font-medium" style="color: var(--text-primary);">{{ row.label }}{% if pct >= 100 %} <span style="color: var(--green);">{{ icon('check', 12) }}</span>{% endif %}</span>
+            <span class="num">
+              <span class="font-semibold" data-target-actual>{{ num(row.actual | round | int) }}</span>
+              <span style="color: var(--muted);">/ {{ row.target }} {{ row.unit }}</span>
+              <span class="ml-1 font-semibold" data-target-status style="color: {{ fill }};">{{ left ~ (' ' ~ row.unit if row.unit) ~ ' rest.' if left > 0 else pct|int ~ '%' }}</span>
+            </span>
+          </div>
+          <div class="meter-track"><div class="meter-fill {{ 'done' if pct >= 100 }}" style="width: {{ [pct, 100] | min }}%; background: {{ fill }};"></div></div>
+          <span class="pop" role="tooltip">
+            {% if left > 0 %}Encore <strong>{{ left }} {{ row.unit }}</strong> pour atteindre {{ row.target }} {{ row.unit }}.
+            {% else %}Objectif atteint{% if left < 0 %} : <strong>{{ -left }} {{ row.unit }}</strong> au-dessus{% endif %}.{% endif %}
+            {% if row.label == 'Calories' and left < 0 %} Ça ralentit la perte de poids si ça se répète.{% endif %}
+          </span>
+        </div>
+        {% endfor %}
+      </div>
     </div>
     {% endif %}
 
-    {% if bonus_workouts %}
-    <div class="card p-4">
-      <h2 class="card-title mb-1">{{ icon('zap', 16) }} Séances bonus
-        <span class="text-xs font-normal ml-auto" style="color: var(--muted);">facultatives</span>
-      </h2>
-      <p class="text-xs mb-2" style="color: var(--muted);">
-        En plus si tu as du temps et de l'énergie, ou à la place d'une
-        séance impossible. Elles ne changent pas tes niveaux.
+    {% if quest_day.total %}
+    {% set qd = quest_day %}
+    <div class="quests {{ 'all-done' if qd.done == qd.total }} pt-4" style="border-top: 1px solid var(--border);">
+      <div class="flex items-center justify-between gap-2 mb-2.5">
+        <h2 class="card-title">{{ icon('award', 16) }} Défis du jour</h2>
+        <span class="num text-xs font-semibold" style="color: var({{ '--good' if qd.done == qd.total else '--muted' }});">{{ qd.done }}/{{ qd.total }}</span>
+      </div>
+      <ul class="space-y-2.5">
+        {% for q in qd.quests %}
+        <li class="quest {{ 'is-done' if q.done }} has-pop" tabindex="0">
+          <span class="quest-check">{% if q.done %}{{ icon('check', 13) }}{% else %}{{ icon(q.icon, 13) }}{% endif %}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="text-xs font-medium truncate">{{ q.label }}</span>
+              <span class="xp-chip">+{{ q.xp }} XP</span>
+            </div>
+            <div class="meter-track mt-1" style="height: 5px;"><div class="meter-fill {{ 'done' if q.done }}" style="width: {{ 100 if q.done else q.pct }}%; background: var({{ '--green' if q.done else '--accent' }});"></div></div>
+          </div>
+          <span class="pop left" role="tooltip">
+            {% if q.done %}<strong>Fait !</strong> +{{ q.xp }} XP.{% else %}<strong>{{ '{:,}'.format(q.current) | replace(',', ' ') }} / {{ '{:,}'.format(q.target) | replace(',', ' ') }} {{ q.unit }}</strong>{% if q.target > q.current and q.unit not in ('séance', 'réponse') %} : encore {{ '{:,}'.format(q.target - q.current) | replace(',', ' ') }}.{% endif %}{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="text-[11px] mt-3 flex items-center justify-between gap-2" style="color: var(--muted);">
+        <span>Les {{ qd.total }} : <strong style="color: var({{ '--good' if qd.bonus_done else '--text-secondary' }});">+{{ qd.bonus_xp }} XP</strong> bonus</span>
+        <span class="num">{{ qd.xp_today }} XP aujourd'hui</span>
       </p>
+    </div>
+    {% endif %}
+  </section>
+</div>
+</div> {# end data-home-card="biometrics" #}
+
+{# ---------- Facteurs du jour (1-tap lifestyle tags) ---------- #}
+<section class="card p-5" data-home-card="tags" style="order: {{ hl.order.index('tags') }}"{% if 'tags' in hl.hidden %} hidden{% endif %}>
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div>
+      <h2 class="card-title">{{ icon('tag', 16) }} Facteurs du jour</h2>
+      <p class="text-xs mt-0.5" style="color: var(--muted);">Un tap pour noter ton contexte du jour (alimente les corrélations sur 90 jours &amp; le coach).</p>
+    </div>
+    <a href="/trends" class="text-xs link inline-flex items-center gap-1">Corrélations {{ icon('arrow-right', 12) }}</a>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    {% for t in (tag_catalog if tag_catalog is defined else []) %}
+    <button type="button" class="sc-tag-chip" data-tag="{{ t.key }}"
+            aria-pressed="{{ 'true' if today_tags is defined and t.key in today_tags else 'false' }}"
+            title="{{ t.desc }}">
+      {{ t.label }}
+    </button>
+    {% endfor %}
+  </div>
+</section>
+
+{# ---------- ROW 3 (3-col Bento): Hier & muscles | Activité + Malade + Sync | Options du jour ---------- #}
+<div data-home-card="bottom" style="order: {{ hl.order.index('bottom') }}"{% if 'bottom' in hl.hidden %} hidden{% endif %}>
+<div class="sc-grid-3">
+  <!-- Card 1: Hier & État musculaire (compact, full map in /muscles) -->
+  <section class="card p-5 flex flex-col justify-between space-y-4">
+    <div>
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <h2 class="card-title">{{ icon('footprints', 16) }} Hier &amp; muscles</h2>
+        <a href="/muscles" class="text-xs link inline-flex items-center gap-1">Carte 3D {{ icon('arrow-right', 12) }}</a>
+      </div>
+
+      {% if yesterday_session.done %}
+      <p class="text-sm mb-2.5 flex flex-wrap items-center gap-1.5">
+        <span style="color: var(--good);">{{ icon('check', 14) }}</span>
+        <strong>{{ yesterday_session.done }}</strong>
+        {% if yesterday_session.changed and yesterday_session.planned %}
+        <span class="text-xs" style="color: var(--muted);">au lieu de {{ yesterday_session.planned }}</span>
+        {% endif %}
+        <a href="/sessions#notes" class="text-xs link ml-auto">Noter</a>
+      </p>
+      {% elif yesterday_session.missing %}
+      <p class="text-xs mb-2.5 p-2.5 rounded-xl" style="background: var(--warning-soft); color: var(--text-primary);">
+        {{ yesterday_session.planned }} : rien d'enregistré. <a href="/sessions#notes" class="link font-semibold">Déclarer dans Journal</a>
+      </p>
+      {% endif %}
+
+      <div class="flex flex-wrap gap-1.5 text-xs mb-3">
+        {% if movement.steps %}
+        <span class="chip-{{ 'green' if movement.steps.verdict == 'reached' else 'yellow' if movement.steps.verdict == 'close' else 'red' }} px-2.5 py-1 rounded-full">
+          {{ movement.steps.value }} pas ({{ movement.steps.pct }}%)
+        </span>
+        {% endif %}
+        {% if movement.floors %}
+        <span class="chip-{{ 'green' if movement.floors.verdict == 'reached' else 'yellow' if movement.floors.verdict == 'close' else 'red' }} px-2.5 py-1 rounded-full">
+          {{ movement.floors.value|round|int }}/{{ movement.floors.goal }} étages
+        </span>
+        {% endif %}
+        {% if movement.intensity_week and movement.intensity_week.verdict != 'too_early' %}
+        <span class="chip-{{ 'green' if movement.intensity_week.verdict == 'reached' else 'yellow' if movement.intensity_week.verdict == 'close' else 'red' }} px-2.5 py-1 rounded-full">
+          {{ movement.intensity_week.value }}/{{ movement.intensity_week.goal }} min int. 7j
+        </span>
+        {% endif %}
+      </div>
+
+      <div class="pt-3" style="border-top: 1px solid var(--border);">
+        <p class="caption mb-2">Fatigue musculaire actuelle</p>
+        {% if tired %}
+        <ul class="text-xs space-y-2">
+          {% for t in tired[:3] %}
+          <li>
+            <div class="flex items-baseline justify-between gap-2">
+              <span><strong>{{ t.label }}</strong> · {{ 'fatigué' if t.state == 'fatigued' else 'en récupération' }}</span>
+              {% if t.cause %}<span class="truncate" style="color: var(--muted);">{{ t.cause | lower }}{% if t.when %}, {{ t.when }}{% endif %}</span>{% endif %}
+            </div>
+            <div class="fatigue-bar mt-1"><span style="width: {{ [100 * t.fatigue / 1.5, 100] | min | round }}%; background: var(--{{ 'critical' if t.state == 'fatigued' else 'warning' }});"></span></div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-xs" style="color: var(--good);">{{ icon('check', 13) }} Tous les muscles sont prêts.</p>
+        {% endif %}
+      </div>
+    </div>
+    <a href="/muscles" class="btn btn-sm w-full justify-center">Explorer la carte corporelle &amp; la charge {{ icon('arrow-right', 13) }}</a>
+  </section>
+
+  <!-- Card 2: Activité 7j/30j + Malade + Sync -->
+  <section class="card p-5 flex flex-col justify-between space-y-4">
+    <div>
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <h2 class="card-title">{{ icon('calendar', 16) }} Activité</h2>
+        <div class="seg" role="group" aria-label="Période">
+          <button type="button" data-period="week" aria-pressed="true">7 j</button>
+          <button type="button" data-period="month" aria-pressed="false">30 j</button>
+        </div>
+      </div>
+      {% for key, st in period.items() %}
+      <div data-period-panel="{{ key }}" {{ 'hidden' if key != 'week' }}>
+        <div class="grid grid-cols-2 gap-2">
+          {{ metric('dumbbell', 'Séances', st.sessions, '', 'accent') }}
+          {{ metric('timer', 'Durée', st.active_min, 'min', 'orange') }}
+          {{ metric('flame', 'Intensité', st.intensity_min, 'min', 'red') }}
+          {{ metric('footprints', 'Pas / j', st.steps_avg, '', 'orange') }}
+          <div class="col-span-2">{{ metric('map-pin', 'Distance', st.distance_km, 'km', 'blue') }}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="space-y-3 pt-3" style="border-top: 1px solid var(--border);">
+      <form method="post" action="/sick">
+        {% if sick_today %}
+        <p class="text-xs mb-2" style="color: var(--text-secondary);">{{ icon('thermometer', 13) }} Malade jusqu'au {{ sick_until }}.</p>
+        <button name="days" value="0" class="btn btn-sm w-full">{{ icon('check', 13) }} Je vais mieux</button>
+        {% else %}
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs" style="color: var(--text-secondary);">{{ icon('thermometer', 13) }} Malade ?</span>
+          <div class="flex gap-1.5">
+            <button name="days" value="1" class="btn btn-sm">Aujourd'hui</button>
+            <button name="days" value="3" class="btn btn-sm">3 jours</button>
+          </div>
+        </div>
+        {% endif %}
+      </form>
+      <div class="text-xs space-y-1 pt-2" style="border-top: 1px solid var(--border);">
+        {% for src in sync_sources %}
+        <p class="flex justify-between gap-2" style="color: var({{ '--warning' if src.stale else '--muted' }});">
+          <span class="inline-flex items-center gap-1">{% if src.stale %}{{ icon('alert-triangle', 12) }}{% endif %}{{ src.label }}</span>
+          <span class="num">{{ src.when if src.when else "jamais" }}</span>
+        </p>
+        {% endfor %}
+        {% if sync_sources | selectattr('stale') | list %}
+        <p class="text-[11px]" style="color: var(--warning);">Une source date de plus de 30 h.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <!-- Card 3: Options du jour (Bonus + Desk Break 2-tab) -->
+  <section class="card p-5 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="card-title">{{ icon('zap', 16) }} Options</h2>
+      <div class="seg" role="tablist">
+        <button type="button" data-opt-tab="bonus" aria-pressed="true">Bonus</button>
+        <button type="button" data-opt-tab="desk" aria-pressed="false">Bureau</button>
+      </div>
+    </div>
+
+    <div data-opt-panel="bonus">
+      {% if bonus_workouts %}
+      <p class="text-xs mb-2.5" style="color: var(--muted);">Facultatives : elles ne changent pas tes niveaux.</p>
       <div class="divide-y" style="border-color: var(--border);">
         {% for w in bonus_workouts %}
         <details class="py-2" style="border-color: var(--border);">
           <summary class="cursor-pointer flex items-center justify-between gap-2 list-none">
             <span class="text-sm font-medium">{{ w.title }}
               <span class="text-xs font-normal" style="color: var(--muted);">· {{ w.goal }}</span></span>
-            <span class="badge shrink-0" style="--badge: var(--accent);">{{ icon('timer', 13) }}~{{ w.minutes }} min</span>
+            <span class="badge shrink-0" style="--badge: var(--accent);">{{ icon('timer', 12) }} ~{{ w.minutes }} min</span>
           </summary>
           <p class="text-xs mt-2" style="color: var(--text-secondary);">{{ w.format }}</p>
-          {% if w.tired %}
-          <p class="text-xs mt-1" style="color: var(--warning);">À éviter aujourd'hui : {{ w.tired | join(', ') }} encore fatigué(s).</p>
-          {% endif %}
+          {% if w.tired %}<p class="text-xs mt-1" style="color: var(--warning);">À éviter : {{ w.tired | join(', ') }} encore fatigué(s).</p>{% endif %}
           {% if w["items"] %}
           <ul class="mt-2 space-y-1.5">
             {% for item in w["items"] %}
-            <li class="text-sm flex gap-3">
-              {{ move_art(item.key, 52, item.name) }}
+            <li class="text-xs flex gap-2.5 items-center">
+              {{ move_art(item.key, 44, item.name) }}
               <div class="min-w-0 flex-1">
-              <div class="flex items-baseline justify-between gap-3">
-                <span>{{ item.name }}</span>
-                <span class="num text-sm font-semibold shrink-0" style="color: var(--accent-text);">{{ item.amount }}</span>
-              </div>
-              <p class="text-xs" style="color: var(--muted);">{{ item.cue }}</p>
+                <div class="flex items-baseline justify-between gap-2">
+                  <span class="font-medium">{{ item.name }}</span>
+                  <span class="num font-semibold shrink-0" style="color: var(--accent-text);">{{ item.amount }}</span>
+                </div>
+                <p style="color: var(--muted);">{{ item.cue }}</p>
               </div>
             </li>
             {% endfor %}
@@ -469,341 +813,44 @@
         </details>
         {% endfor %}
       </div>
-    </div>
-    {% endif %}
-
-    <div class="card p-4">
-      <h2 class="card-title mb-3">{{ icon('activity', 16) }} Données du jour</h2>
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {{ metric('footprints', 'Pas', steps, '', 'orange', 'steps_today') }}
-        {{ metric('heart-pulse', 'FC repos', rhr, 'bpm', 'red', 'resting_hr') }}
-        {{ metric('moon', 'Sommeil', sleep_score, '/100', 'violet', 'sleep_score') }}
-        {{ metric('droplet', 'Hydratation', (hydration / 1000) | round(1) if hydration is not none else none, 'L', 'blue', 'hydration_ml_today') }}
-        {% if readiness is not none or hrv is not none or battery_charged is not none or stress_avg is not none %}
-        {{ metric('zap', 'Récupération', readiness, '/100', 'green', 'training_readiness_score') }}
-        {{ metric('activity', 'VFC', (hrv | round | int) if hrv is not none else none, 'ms', 'magenta', 'hrv_last_night_avg') }}
-        {{ metric('battery', 'Batterie', ('+' ~ battery_charged ~ ' / −' ~ (battery_drained or 0)) if battery_charged is not none else none, '', 'aqua', 'body_battery_charged') }}
-        {{ metric('gauge', 'Stress', stress_avg, '/100', 'yellow', 'stress_avg_level') }}
-        {% endif %}
-      </div>
-    </div>
-
-    {% if recovery_fig %}
-    <div class="card p-5">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <h2 class="card-title">{{ icon('flame', 16) }} Muscles</h2>
-        <div class="seg" role="group" aria-label="Vue">
-          <button type="button" data-map="fatigue" aria-pressed="true">Fatigue</button>
-          <button type="button" data-map="volume" aria-pressed="false">Volume 7 j</button>
-          <button type="button" data-map="neglect" aria-pressed="false">Délaissés</button>
-        </div>
-      </div>
-      <div class="muscle-map" data-map-panel="fatigue">{{ body_figure(recovery_fig) }}
-        <div class="map-legend">
-          <span><i class="bm-hot"></i> fatigué</span><span><i class="bm-warm"></i> en récupération</span>
-          <span><i class="bm-ok"></i> prêt</span><span><i class="bm-idle"></i> pas travaillé cette semaine</span>
-        </div>
-      </div>
-      <div class="muscle-map" data-map-panel="volume" hidden>{{ body_figure(volume_fig) }}
-        <div class="map-legend">
-          <span><i class="bm-v3"></i> le plus travaillé</span><span><i class="bm-v2"></i> moyen</span>
-          <span><i class="bm-v1"></i> peu</span><span><i class="bm-idle"></i> rien sur 7 jours</span>
-        </div>
-      </div>
-      <div class="muscle-map" data-map-panel="neglect" hidden>{{ body_figure(neglect_fig) }}
-        <div class="map-legend">
-          <span><i class="bm-base"></i> travaillé cette semaine</span><span><i class="bm-n1"></i> 8 à 14 j</span>
-          <span><i class="bm-n2"></i> 15 à 30 j</span><span><i class="bm-n3"></i> plus d'un mois</span>
-        </div>
-      </div>
-      <div id="muscle-detail" class="muscle-detail" aria-live="polite">
-        <p class="text-xs text-center" style="color: var(--muted);">{{ icon('target', 12) }} Touche un muscle pour le détail.</p>
-      </div>
-
-      {% if tired %}
-      <ul class="text-xs mt-3 space-y-1.5" style="color: var(--text-secondary);">
-        {% for t in tired[:6] %}
-        <li class="row-hover">
-          <div class="flex items-baseline justify-between gap-2">
-            <span><span class="font-semibold" style="color: var(--text-primary);">{{ t.label }}</span>
-              · {{ 'fatigué' if t.state == 'fatigued' else 'en récupération' }}</span>
-            {% if t.cause %}<span class="truncate" style="color: var(--muted);">{{ t.cause | lower }}{% if t.when %}, {{ t.when }}{% endif %}</span>{% endif %}
-          </div>
-          <div class="fatigue-bar mt-1"><span style="width: {{ [100 * t.fatigue / 1.5, 100] | min | round }}%; background: var(--{{ 'critical' if t.state == 'fatigued' else 'warning' }}); animation-delay: {{ loop.index0 * 80 }}ms;"></span></div>
-        </li>
-        {% endfor %}
-      </ul>
-      <p class="text-[11px] mt-2" style="color: var(--muted);">Calculé sur les activités enregistrées par la montre ou déclarées faites ; une séance sautée ne compte pas.</p>
       {% else %}
-      <p class="text-xs mt-3 text-center" style="color: var(--good);">{{ icon('check', 13) }} Tous les muscles sont prêts.</p>
+      <p class="text-xs py-4" style="color: var(--muted);">Aucune séance bonus proposée aujourd'hui.</p>
       {% endif %}
     </div>
-    {% endif %}
-  </section>
 
-  {# ---------- Left: level, quick actions, week / month ---------- #}
-  <aside class="home-side space-y-4 min-w-0">
-    {% set level_pct = (100 * player_level.xp_into_level / player_level.xp_for_next_level) | round %}
-    <a href="/achievements" class="card p-4 flex items-center gap-3 block">
-      <div class="ring" style="--size: 64px; --pct: {{ level_pct }}; --ring-color: var(--accent);">
-        <div class="ring-inner">
-          <span class="ring-value" style="font-size: 1.15rem;">{{ num(player_level.level) }}</span>
-          <span class="ring-label">niveau</span>
-        </div>
-      </div>
-      <div class="flex-1 min-w-0">
-        <p class="caption">Progression</p>
-        <p class="text-sm font-semibold num mt-0.5">{{ num(player_level.xp_into_level) }} / {{ player_level.xp_for_next_level }} <span class="metric-unit">XP</span></p>
-        <div class="mt-1.5 meter-track"><div class="meter-fill" style="width: {{ level_pct }}%; background: var(--accent);"></div></div>
-        <p class="text-xs mt-1.5 truncate" style="color: var(--muted);">
-          {{ icon('trophy', 12) }} {{ coach_score.unlocked_points }}/{{ coach_score.total_points }} pts · {{ coach_score.unlocked_count }}/{{ coach_score.total_count }} succès
-        </p>
-      </div>
-    </a>
-
-    {% if quest_day.total %}
-    {% set qd = quest_day %}
-    <div class="card p-4 quests {{ 'all-done' if qd.done == qd.total }}">
-      <div class="flex items-center justify-between gap-2">
-        <h2 class="card-title">{{ icon('target', 16) }} Défis du jour</h2>
-        <span class="num text-xs font-semibold" style="color: var({{ '--good' if qd.done == qd.total else '--muted' }});">{{ qd.done }}/{{ qd.total }}</span>
-      </div>
-      <ul class="mt-2 space-y-2">
-        {% for q in qd.quests %}
-        <li class="quest {{ 'is-done' if q.done }} has-pop" tabindex="0">
-          <span class="quest-check">{% if q.done %}{{ icon('check', 13) }}{% else %}{{ icon(q.icon, 13) }}{% endif %}</span>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-baseline justify-between gap-2">
-              <span class="text-xs font-medium truncate">{{ q.label }}</span>
-              <span class="xp-chip">+{{ q.xp }}</span>
-            </div>
-            <div class="meter-track mt-1" style="height: 5px;"><div class="meter-fill {{ 'done' if q.done }}" style="width: {{ 100 if q.done else q.pct }}%; background: var({{ '--green' if q.done else '--accent' }});"></div></div>
-          </div>
-          <span class="pop left" role="tooltip">
-            {% if q.done %}<strong>Fait !</strong> +{{ q.xp }} XP.{% else %}<strong>{{ '{:,}'.format(q.current) | replace(',', ' ') }} / {{ '{:,}'.format(q.target) | replace(',', ' ') }} {{ q.unit }}</strong>{% if q.target > q.current and q.unit not in ('séance', 'réponse') %} : encore {{ '{:,}'.format(q.target - q.current) | replace(',', ' ') }}.{% endif %}{% endif %}
-          </span>
-        </li>
-        {% endfor %}
-      </ul>
-      <p class="text-[11px] mt-3 flex items-center justify-between gap-2" style="color: var(--muted);">
-        <span>Les {{ qd.total }} : <strong style="color: var({{ '--good' if qd.bonus_done else '--text-secondary' }});">+{{ qd.bonus_xp }} XP</strong> de bonus</span>
-        <span class="num">{{ qd.xp_today }} XP aujourd'hui</span>
+    <div data-opt-panel="desk" hidden>
+      {% if desk_break and desk_break['items'] %}
+      <p class="text-xs mb-2" style="color: var(--muted);">
+        ~{{ desk_break.total_min }} min · {{ desk_break['items'] | length }} mouvements silencieux
+        {% if desk_break.gentle_only %} · journée douce{% endif %}
       </p>
-    </div>
-    {% endif %}
-
-    <div class="card p-4">
-      <p class="caption mb-2.5">Actions rapides</p>
-      <div class="grid gap-2">
-        <a href="/sessions" class="btn justify-start">{{ icon('dumbbell', 15) }} Mes séances</a>
-        <a href="/body" class="btn justify-start">{{ icon('lock', 15) }} Corps</a>
-      </div>
-      <form method="post" action="/sick" class="mt-3 pt-3" style="border-top: 1px solid var(--border);">
-        {% if sick_today %}
-        <p class="text-xs mb-2" style="color: var(--text-secondary);">{{ icon('thermometer', 13) }} Malade jusqu'au {{ sick_until }}.</p>
-        <button name="days" value="0" class="btn btn-sm w-full">{{ icon('check', 13) }} Je vais mieux</button>
-        {% else %}
-        <p class="text-xs mb-2" style="color: var(--text-secondary);">{{ icon('thermometer', 13) }} Malade ?</p>
-        <div class="grid grid-cols-2 gap-2">
-          <button name="days" value="1" class="btn btn-sm">Aujourd'hui</button>
-          <button name="days" value="3" class="btn btn-sm">3 jours</button>
-        </div>
-        {% endif %}
-        <p class="text-[11px] mt-1.5" style="color: var(--muted);">Pris en compte dès demain matin.</p>
-      </form>
-    </div>
-
-    <div class="card p-4">
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="card-title">{{ icon('calendar', 16) }} Activité</h2>
-        <div class="seg" role="group" aria-label="Période">
-          <button type="button" data-period="week" aria-pressed="true">7 j</button>
-          <button type="button" data-period="month" aria-pressed="false">30 j</button>
-        </div>
-      </div>
-      {% for key, st in period.items() %}
-      {# [hidden] on a wrapper: Tailwind's .grid would override it on the grid itself. #}
-      <div data-period-panel="{{ key }}" {{ 'hidden' if key != 'week' }}><div class="grid grid-cols-2 gap-2">
-        {{ metric('dumbbell', 'Séances', st.sessions, '', 'accent') }}
-        {{ metric('timer', 'Durée', st.active_min, 'min', 'orange') }}
-        {{ metric('flame', 'Intensité', st.intensity_min, 'min', 'red') }}
-        {{ metric('footprints', 'Pas / j', st.steps_avg, '', 'orange') }}
-        <div class="col-span-2">{{ metric('map-pin', 'Distance', st.distance_km, 'km', 'blue') }}</div>
-      </div></div>
-      {% endfor %}
-    </div>
-
-    <div class="px-1 space-y-1 text-xs">
-      {% for src in sync_sources %}
-      <p class="flex justify-between gap-2" style="color: var({{ '--yellow' if src.stale else '--muted' }});">
-        <span>{% if src.stale %}⚠ {% endif %}{{ src.label }}</span>
-        <span class="num">{{ src.when if src.when else "jamais" }}</span>
-      </p>
-      {% endfor %}
-      {% if sync_sources | selectattr('stale') | list %}
-      <p style="color: var(--yellow);">
-        Une source n'a pas été mise à jour depuis plus de 30 h — les
-        chiffres peuvent dater.
-      </p>
-      {% endif %}
-    </div>
-  </aside>
-
-  {# ---------- Right: goals and signals ---------- #}
-  <aside class="home-goals space-y-4 min-w-0">
-    {% if target_rows %}
-    <div class="card p-4">
-      <h2 class="card-title mb-3">{{ icon('target', 16) }} Objectifs du jour</h2>
-      {% for row in target_rows %}
-      {% set pct = (100 * row.actual / row.target) | round %}
-      {% set fill = 'var(--green)' if pct >= 100 else 'var(--accent)' %}
-      {% set left = (row.target - row.actual) | round | int %}
-      <div class="row-hover has-pop {{ 'mt-1.5' if not loop.first }}" tabindex="0">
-        <div class="flex items-baseline justify-between text-xs">
-          <span style="color: var(--text-secondary);">{{ row.label }}{% if pct >= 100 %} <span style="color: var(--green);">{{ icon('check', 12) }}</span>{% endif %}</span>
-          <span class="num"><span class="font-semibold">{{ num(row.actual | round | int) }}</span><span style="color: var(--muted);"> / {{ row.target }} {{ row.unit }}</span>
-            <span class="font-semibold ml-1" style="color: {{ fill }};">{{ pct | int }}%</span></span>
-        </div>
-        <div class="mt-1 meter-track"><div class="meter-fill {{ 'done' if pct >= 100 }}" style="width: {{ [pct, 100] | min }}%; background: {{ fill }}; animation-delay: {{ 200 + loop.index0 * 90 }}ms;"></div></div>
-        <span class="pop" role="tooltip">{% if left > 0 %}Encore <strong>{{ left }} {{ row.unit }}</strong> pour atteindre {{ row.target }} {{ row.unit }}.{% else %}Objectif atteint{% if left < 0 %} : <strong>{{ -left }} {{ row.unit }}</strong> au-dessus{% endif %}.{% endif %}
-          {% if row.label == 'Calories' and left < 0 %} Ça ralentit la perte de poids si ça se répète.{% endif %}</span>
-      </div>
-      {% endfor %}
-    </div>
-    {% endif %}
-
-    {% if status_signals %}
-    <div class="card p-4">
-      <h2 class="card-title mb-2">{{ icon('gauge', 16) }} Signaux du jour</h2>
-      {% for s in status_signals %}
-      <div class="row-hover flex items-center justify-between gap-2 text-xs {{ 'mt-1' if not loop.first }}">
-        <span class="flex items-center gap-2">
-          <span class="inline-block w-2 h-2 rounded-full" style="background: var(--{{ 'good' if s.vote == 'green' else 'warning' if s.vote == 'yellow' else 'critical' }}); box-shadow: 0 0 8px var(--{{ 'good' if s.vote == 'green' else 'warning' if s.vote == 'yellow' else 'critical' }});"></span>
-          {{ s.label }}
-        </span>
-        <span class="text-right" style="color: var(--muted);">{{ s.detail }}</span>
-      </div>
-      {% endfor %}
-      <details class="fold mt-3">
-      <summary class="text-xs link cursor-pointer">Comment c'est calculé ?</summary>
-      <p class="text-xs mt-2" style="color: var(--muted);">
-        Vert quand rien n'est rouge et que peu de signaux sont moyens
-        (batterie et stress comptent pour moitié) ; rouge sur une FC de
-        repos ou une VFC alarmante, deux « trop dure », ou deux signaux
-        rouges. Même un jour jaune, la séance monte après {{ steady_sessions }}
-        séances faites sans difficulté, ou une notée « trop facile ».
-        {% if status_signals | length < 4 %}
-        Calculé sur {{ status_signals | length }} signal{{ "s" if status_signals | length > 1 }}
-        seulement — les autres n'ont pas de donnée aujourd'hui.
-        {% endif %}
-      </p>
-      </details>
-      {% if assistant.enabled and entry and entry.status %}
-      {% set colour = {'green': 'vert', 'yellow': 'jaune', 'red': 'rouge'}.get(entry.status, entry.status) %}
-      <button type="button" class="text-xs link mt-2" data-assistant-open
-              data-assistant-question="Pourquoi je suis en {{ colour }} aujourd'hui ?">
-        {{ icon('message', 12) }} Pourquoi {{ colour }} ? Demander au coach
-      </button>
-      {% endif %}
-    </div>
-    {% endif %}
-
-    {% if movement.flags or movement.steps or movement.stress_avg is defined or yesterday_session.done or yesterday_session.missing %}
-    <div class="card p-4">
-      <h2 class="card-title mb-3">{{ icon('footprints', 16) }} Hier</h2>
-      {% if yesterday_session.done %}
-      <p class="text-sm mb-2">{{ icon('check', 14) }} {{ yesterday_session.done }}
-        {% if yesterday_session.changed and yesterday_session.planned %}<span class="text-xs" style="color: var(--muted);">au lieu de {{ yesterday_session.planned }}</span>{% endif %}
-        <a href="/sessions#notes" class="text-xs link ml-1">noter / corriger</a></p>
-      {% elif yesterday_session.missing %}
-      <p class="text-xs mb-2" style="color: var(--text-secondary);">
-        {{ yesterday_session.planned }} : rien d'enregistré. Tu l'as faite, ou autre chose ?
-        <a href="/sessions#notes" class="link">Dis-le dans Séances</a></p>
-      {% endif %}
-      <div class="flex flex-wrap gap-1.5 text-xs">
-        {% if movement.steps %}
-        <span class="chip-{{ 'green' if movement.steps.verdict == 'reached' else 'yellow' if movement.steps.verdict == 'close' else 'red' }} px-2.5 py-1 rounded-full">
-          {{ movement.steps.value }} pas ({{ movement.steps.pct }}%)
-        </span>
-        {% endif %}
-        {% if movement.floors %}
-        <span class="chip-{{ 'green' if movement.floors.verdict == 'reached' else 'yellow' if movement.floors.verdict == 'close' else 'red' }} px-2.5 py-1 rounded-full">
-          {{ movement.floors.value|round|int }} étages / {{ movement.floors.goal }}
-        </span>
-        {% endif %}
-        {% if movement.intensity_week and movement.intensity_week.verdict != 'too_early' %}
-        <span class="chip-{{ 'green' if movement.intensity_week.verdict == 'reached' else 'yellow' if movement.intensity_week.verdict == 'close' else 'red' }} px-2.5 py-1 rounded-full">
-          {{ movement.intensity_week.value }} min d'intensité sur 7 j / {{ movement.intensity_week.goal }}
-        </span>
-        {% endif %}
-        {# No "h assis" chip: Garmin's sedentary time is every awake
-           minute without much movement, not time sitting. #}
-        {% if movement.stress_avg is defined %}
-        <span class="chip-{{ 'yellow' if 'stress_high' in movement.flags else 'green' }} px-2.5 py-1 rounded-full">
-          stress {{ movement.stress_avg }}
-        </span>
-        {% endif %}
-        {% if movement.battery_lowest is defined %}
-        <span class="chip-{{ 'red' if 'battery_drained' in movement.flags else 'green' }} px-2.5 py-1 rounded-full">
-          batterie mini {{ movement.battery_lowest }}
-        </span>
-        {% endif %}
-      </div>
-    </div>
-    {% endif %}
-
-    {% if desk_break and desk_break['items'] %}
-    <details class="card p-4 fold">
-      <summary class="card-title cursor-pointer list-none">{{ icon('laptop', 16) }} Pause bureau
-        <span class="text-xs font-normal ml-auto" style="color: var(--muted);">~{{ desk_break.total_min }} min · {{ desk_break['items'] | length }} mouvements</span>
-        <span class="fold-chevron">{{ icon('chevron-down', 14) }}</span>
-      </summary>
-      {% if desk_break.gentle_only %}
-      <p class="text-xs mb-2" style="color: var(--muted);">Journée douce : mobilité et respiration seulement.</p>
-      {% endif %}
-      <ul class="space-y-2 text-sm mt-2">
+      <ul class="space-y-2.5 text-xs">
         {% for item in desk_break['items'] %}
-        <li>
-          <span class="font-medium">{{ item.name }}</span>
-          <span class="text-xs" style="color: var(--muted);">({{ 'assis' if item.posture == 'seated' else 'debout' }}, {{ item.seconds }} s)</span><br>
-          <span class="text-xs" style="color: var(--text-secondary);">{{ item.how }}</span>
-          {% if item.when %}<br><span class="text-xs" style="color: var(--muted);">À faire : {{ item.when }}</span>{% endif %}
+        <li class="sc-tile p-2.5">
+          <div class="flex justify-between font-medium">
+            <span>{{ item.name }}</span>
+            <span class="num" style="color: var(--accent-text);">{{ 'assis' if item.posture == 'seated' else 'debout' }} · {{ item.seconds }} s</span>
+          </div>
+          <p class="mt-1" style="color: var(--text-secondary);">{{ item.how }}</p>
+          {% if item.when %}<p class="mt-0.5" style="color: var(--muted);">Quand : {{ item.when }}</p>{% endif %}
         </li>
         {% endfor %}
       </ul>
-      {% for note in desk_break.notes %}
-      <p class="text-xs mt-2" style="color: var(--text-secondary);">{{ note }}</p>
-      {% endfor %}
-    </details>
-    {% endif %}
-  </aside>
+      {% for n in desk_break.notes %}<p class="text-xs mt-2" style="color: var(--text-secondary);">{{ n }}</p>{% endfor %}
+      {% else %}
+      <p class="text-xs py-4" style="color: var(--muted);">Aucune pause bureau configurée.</p>
+      {% endif %}
+    </div>
+  </section>
 </div>
-{% endblock %}
+</div> {# end data-home-card="bottom" #}
+</div> {# end #home-sections #}
 
-{% block head %}
-<style>
-  /* Phone: one column (session first). Laptop: level + actions on the
-     left, the day in the middle. Wide screen: goals get their own
-     third column. */
-  .home-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "main" "side" "goals"; }
-  .home-main { grid-area: main; } .home-side { grid-area: side; } .home-goals { grid-area: goals; }
-  @media (min-width: 1024px) {
-    .home-grid { grid-template-columns: 270px minmax(0, 1fr);
-      grid-template-rows: auto 1fr; grid-template-areas: "side main" "side goals";
-      align-items: start; }
-  }
-  @media (min-width: 1280px) {
-    .home-grid { grid-template-columns: 270px minmax(0, 1fr) 310px;
-      grid-template-rows: auto; grid-template-areas: "side main goals"; }
-  }
-</style>
 {% endblock %}
 
 {% block scripts %}
 <script>
-  // Won just now: quests paid on this load (each once), and the day's
-  // trophies (celebrated on the first look of the day only).
+  // Toast & confetti celebrations
   (() => {
     const won = {{ xp_granted | tojson }};
     const trophies = {{ new_achievements_today | map(attribute='name_fr') | list | tojson }};
@@ -819,68 +866,294 @@
     } catch (e) {}
     if (party) setTimeout(() => window.scConfetti(), 400);
   })();
-</script>
-<script>
-  // Body map: a muscle tapped (or pointed at) says how tired it is,
-  // from what, and when it is ready again.
+
+  // Level stepper + live TSB tomorrow simulator
   (() => {
-    const info = {{ muscle_info | tojson }};
-    const box = document.getElementById('muscle-detail');
-    if (!box) return;
-    const words = { fatigued: 'fatigué', recovering: 'en récupération', ready: 'prêt' };
-    const colour = { fatigued: 'critical', recovering: 'warning', ready: 'good' };
-    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    let pinned = null;
-    const show = (key) => {
-      const m = info[key];
-      if (!m) return;
-      document.querySelectorAll('.muscle-map path.is-picked').forEach((p) => p.classList.remove('is-picked'));
-      document.querySelectorAll(`.muscle-map path[data-muscle="${key}"]`).forEach((p) => p.classList.add('is-picked'));
-      const state = !m.worked && m.state === 'ready' ? 'pas travaillé cette semaine' : words[m.state];
-      box.innerHTML =
-        `<div class="flex items-baseline justify-between gap-2">
-           <span class="text-sm font-semibold">${esc(m.label)}</span>
-           <span class="text-xs font-semibold" style="color: var(--${colour[m.state]});">${esc(state)}</span>
-         </div>
-         <div class="fatigue-bar mt-1.5"><span style="width: ${m.pct}%; background: var(--${colour[m.state]});"></span></div>
-         <p class="text-xs mt-1.5" style="color: var(--text-secondary);">` +
-        (m.cause ? `Surtout ${esc(m.cause.toLowerCase())}${m.when ? ', ' + esc(m.when) : ''}. ` : '') +
-        (m.ready_in ? `Prêt dans environ <strong>${esc(m.ready_in)}</strong>.` : (m.worked ? 'Prêt à travailler.' : 'Rien ne l\'a sollicité ces 7 derniers jours.')) +
-        `</p><p class="text-xs mt-1" style="color: var(--muted);">` +
-        `Volume de la semaine : <strong style="color: var(--text-primary);">${m.volume_pct} %</strong> du muscle le plus travaillé · ` +
-        (m.last ? `dernier travail : <strong style="color: var(--text-primary);">${esc(m.last)}</strong>` : 'pas travaillé depuis 2 mois') +
-        `</p>`;
+    const inp = document.getElementById('today-level-input');
+    const pill = document.getElementById('tsb-sim-pill');
+    const tsbSim = {{ tsb_sim | tojson }};
+    const updateSim = (lv) => {
+      if (!pill || !tsbSim || !tsbSim.has_data || !tsbSim.by_level) return;
+      const row = tsbSim.by_level[String(lv)];
+      if (!row) return;
+      const sign = row.tsb >= 0 ? '+' : '';
+      const dSign = row.delta >= 0 ? '+' : '';
+      pill.textContent = `Demain si séance niv. ${lv} : TSB ${sign}${row.tsb.toFixed(1)} (${dSign}${row.delta.toFixed(1)} vs repos)`;
     };
-    // Fatigue / volume / neglected: one figure shown at a time.
-    document.querySelectorAll('[data-map]').forEach((b) => b.addEventListener('click', () => {
-      document.querySelectorAll('[data-map]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      document.querySelectorAll('[data-map-panel]').forEach((panel) => { panel.hidden = panel.dataset.mapPanel !== b.dataset.map; });
-      if (pinned) show(pinned);
-    }));
-    document.querySelectorAll('.muscle-map path[data-muscle]').forEach((p) => {
-      p.addEventListener('click', () => { pinned = p.dataset.muscle; show(pinned); });
-      p.addEventListener('mouseenter', () => show(p.dataset.muscle));
-      p.addEventListener('mouseleave', () => { if (pinned) show(pinned); });
+    if (!inp) return;
+    document.querySelectorAll('[data-lvl-step]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const next = Math.max(0, Math.min(10, (parseInt(inp.value || '0', 10) || 0) + parseInt(b.dataset.lvlStep, 10)));
+        inp.value = String(next);
+        updateSim(next);
+      });
+    });
+    inp.addEventListener('input', () => {
+      const lv = Math.max(0, Math.min(10, parseInt(inp.value || '0', 10) || 0));
+      updateSim(lv);
     });
   })();
-</script>
-<script>
-  // A tile opens its 30-day chart: a click on a computer; on a phone
-  // the first tap shows what it is, the link in it goes on.
+
+  // Click-safe week day popover (built with DOM APIs + keyboard support)
+  (() => {
+    const pop = document.getElementById('week-pop');
+    if (!pop) return;
+    let activeDay = null;
+    const LABELS = { nowatch: 'Faite', none: 'Pas faite', tomorrow: 'Demain' };
+    const close = () => { pop.classList.add('hidden'); activeDay = null; };
+    const toggleDay = (day) => {
+      if (activeDay === day && !pop.classList.contains('hidden')) { close(); return; }
+      activeDay = day;
+      const nodes = [];
+      const title = document.createElement('p');
+      title.className = 'text-xs font-semibold';
+      title.textContent = `${day.dataset.dayTitle} · ${day.dataset.dayLabel}`;
+      nodes.push(title);
+
+      const st = document.createElement('p');
+      st.className = 'text-xs mt-1';
+      st.style.color = 'var(--muted)';
+      st.textContent = day.dataset.dayState;
+      nodes.push(st);
+
+      const actions = (day.dataset.dayActions || '').split(',').filter(Boolean);
+      if (actions.length) {
+        const frm = document.createElement('form');
+        frm.method = 'post';
+        frm.action = '/missed';
+        frm.className = 'flex flex-wrap gap-1.5 mt-2.5';
+        const hid = document.createElement('input');
+        hid.type = 'hidden';
+        hid.name = 'date';
+        hid.value = day.dataset.dayDate || '';
+        frm.append(hid);
+        actions.forEach((a) => {
+          const btn = document.createElement('button');
+          btn.name = 'choice';
+          btn.value = a;
+          btn.className = 'btn btn-sm' + (a === 'nowatch' ? ' btn-primary' : '');
+          btn.textContent = LABELS[a] || a;
+          frm.append(btn);
+        });
+        nodes.push(frm);
+      }
+      pop.replaceChildren(...nodes);
+      pop.classList.remove('hidden');
+      const r = day.getBoundingClientRect();
+      const w = pop.offsetWidth;
+      const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+      pop.style.left = left + 'px';
+      pop.style.top = (r.bottom + 8) + 'px';
+    };
+    document.querySelectorAll('.week-strip .day').forEach((day) => {
+      day.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleDay(day);
+      });
+      day.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggleDay(day);
+        }
+      });
+    });
+    document.addEventListener('click', (e) => { if (!pop.classList.contains('hidden') && !pop.contains(e.target)) close(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  })();
+
+  // #donnees-hier auto-open
+  (() => {
+    const openWrongData = () => {
+      const box = document.getElementById('donnees-hier');
+      if (location.hash === '#donnees-hier' && box) {
+        box.open = true; box.scrollIntoView({ block: 'center' });
+      }
+    };
+    openWrongData();
+    window.addEventListener('hashchange', openWrongData);
+  })();
+
+  // Tile click-through to /trends (ignore nested links/buttons)
   (() => {
     const hover = matchMedia('(hover: hover)').matches;
     document.querySelectorAll('.metric[data-href]').forEach((tile) => {
       tile.addEventListener('click', (e) => {
-        if (e.target.closest('a')) return;
+        if (e.target.closest('a, button')) return;
         if (hover) location.href = tile.dataset.href;
       });
       tile.addEventListener('keydown', (e) => {
+        if (e.target.closest('a, button')) return;
         if (e.key === 'Enter') location.href = tile.dataset.href;
       });
     });
   })();
-</script>
-<script>
+
+  // 1-tap +250ml / +500ml water add
+  (() => {
+    document.querySelectorAll('[data-water-add]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const ml = parseInt(btn.dataset.waterAdd || '250', 10);
+        btn.disabled = true;
+        try {
+          const resp = await fetch('/water/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ ml }),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) throw new Error(data.error || 'Erreur');
+          const totalMl = data.hydration_ml_today || 0;
+          const liters = (totalMl / 1000).toFixed(1).replace('.', ',');
+          document.querySelectorAll('[data-water-val]').forEach((el) => {
+            const unitSpan = document.createElement('span');
+            unitSpan.className = 'metric-unit';
+            unitSpan.textContent = 'L';
+            el.replaceChildren(document.createTextNode(liters), unitSpan);
+          });
+          const row = document.querySelector('[data-target-row="Eau"]');
+          if (row && data.target_ml) {
+            const pct = Math.round((100 * totalMl) / data.target_ml);
+            const left = Math.round(data.target_ml - totalMl);
+            const actualEl = row.querySelector('[data-target-actual]');
+            const statusEl = row.querySelector('[data-target-status]');
+            const barEl = row.querySelector('.meter-fill');
+            if (actualEl) actualEl.textContent = String(Math.round(totalMl)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+            if (statusEl) {
+              statusEl.textContent = left > 0 ? `${left} ml rest.` : `${pct}%`;
+              statusEl.style.color = pct >= 100 ? 'var(--green)' : 'var(--accent)';
+            }
+            if (barEl) {
+              barEl.style.width = `${Math.min(100, pct)}%`;
+              barEl.style.background = pct >= 100 ? 'var(--green)' : 'var(--accent)';
+              barEl.classList.toggle('done', pct >= 100);
+            }
+          }
+          if (window.scToast) window.scToast(`+${data.added_ml} ml d'eau ajoutés`);
+        } catch (err) {
+          if (window.scToast) window.scToast(err.message || 'Erreur hydratation');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  })();
+
+  // 1-tap daily context tags
+  (() => {
+    document.querySelectorAll('.sc-tag-chip[data-tag]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tag = btn.dataset.tag;
+        btn.disabled = true;
+        try {
+          const resp = await fetch('/tags/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ tag }),
+          });
+          const data = await resp.json();
+          if (resp.ok && data.ok) {
+            btn.setAttribute('aria-pressed', data.active ? 'true' : 'false');
+          }
+        } catch (e) {}
+        finally { btn.disabled = false; }
+      });
+    });
+  })();
+
+  // Home dashboard card order & visibility customizer
+  (() => {
+    const toggleBtn = document.getElementById('btn-home-cust');
+    const pop = document.getElementById('home-cust-pop');
+    if (!toggleBtn || !pop) return;
+    let layout = {{ (home_layout if home_layout is defined else {'order': ['todo','session','biometrics','tags','bottom'], 'hidden': []}) | tojson }};
+    const LABELS = {
+      todo: 'À faire maintenant',
+      session: 'Séance & note coach',
+      biometrics: 'Biométrie & objectifs',
+      tags: 'Facteurs du jour',
+      bottom: 'Hier, activité & options',
+    };
+    const applyLayout = () => {
+      layout.order.forEach((key, idx) => {
+        const el = document.querySelector(`[data-home-card="${key}"]`);
+        if (!el) return;
+        el.style.order = String(idx);
+        el.hidden = layout.hidden.includes(key);
+      });
+    };
+    const persist = async () => {
+      applyLayout();
+      renderList();
+      try {
+        await fetch('/home/layout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(layout),
+        });
+      } catch (e) {}
+    };
+    const renderList = () => {
+      const list = pop.querySelector('#home-cust-list');
+      if (!list) return;
+      const rows = layout.order.map((key, idx) => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between gap-2 text-xs py-1';
+        const name = document.createElement('span');
+        name.textContent = LABELS[key] || key;
+        if (layout.hidden.includes(key)) name.style.color = 'var(--muted)';
+        const ctrls = document.createElement('div');
+        ctrls.className = 'flex items-center gap-1';
+        const up = document.createElement('button');
+        up.type = 'button';
+        up.className = 'btn btn-ghost btn-sm px-1.5';
+        up.textContent = '↑';
+        up.disabled = idx === 0;
+        up.addEventListener('click', () => {
+          if (idx === 0) return;
+          [layout.order[idx - 1], layout.order[idx]] = [layout.order[idx], layout.order[idx - 1]];
+          persist();
+        });
+        const down = document.createElement('button');
+        down.type = 'button';
+        down.className = 'btn btn-ghost btn-sm px-1.5';
+        down.textContent = '↓';
+        down.disabled = idx === layout.order.length - 1;
+        down.addEventListener('click', () => {
+          if (idx >= layout.order.length - 1) return;
+          [layout.order[idx + 1], layout.order[idx]] = [layout.order[idx], layout.order[idx + 1]];
+          persist();
+        });
+        const vis = document.createElement('button');
+        vis.type = 'button';
+        vis.className = 'btn btn-ghost btn-sm px-2';
+        const isHidden = layout.hidden.includes(key);
+        vis.textContent = isHidden ? 'Afficher' : 'Masquer';
+        vis.addEventListener('click', () => {
+          if (isHidden) layout.hidden = layout.hidden.filter((k) => k !== key);
+          else layout.hidden = [...layout.hidden, key];
+          persist();
+        });
+        ctrls.append(up, down, vis);
+        row.append(name, ctrls);
+        return row;
+      });
+      list.replaceChildren(...rows);
+    };
+    toggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = pop.classList.contains('hidden');
+      if (willOpen) renderList();
+      pop.classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (!pop.classList.contains('hidden') && !pop.contains(e.target) && e.target !== toggleBtn) {
+        pop.classList.add('hidden');
+      }
+    });
+  })();
+
+  // 7j / 30j switch
   (() => {
     const buttons = document.querySelectorAll('[data-period]');
     const show = (period) => {
@@ -897,6 +1170,18 @@
       const saved = localStorage.getItem('period');
       if (saved === 'week' || saved === 'month') show(saved);
     } catch (e) {}
+  })();
+
+  // Bonus / Desk break tabs
+  (() => {
+    const btns = document.querySelectorAll('[data-opt-tab]');
+    btns.forEach((b) => b.addEventListener('click', () => {
+      const tab = b.dataset.optTab;
+      btns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      document.querySelectorAll('[data-opt-panel]').forEach((p) => {
+        p.hidden = p.dataset.optPanel !== tab;
+      });
+    }));
   })();
 </script>
 {% endblock %}
