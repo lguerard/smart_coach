@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Seances - Smart Coach{% endblock %}
+{% block title %}Journal des séances - Smart Coach{% endblock %}
 
 {% block head %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -8,64 +8,75 @@
 
 {% block content %}
 {% set sm = summary %}
-<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+<div class="sc-grid-4">
   {% for ic, label, value, unit, colour, series, info in [
-      ('dumbbell', 'Séances', sm.count, '', 'accent', sm.count_weeks, 'Séances enregistrées sur 30 jours, toutes activités.'),
+      ('dumbbell', 'Séances (30j)', sm.count, '', 'accent', sm.count_weeks, 'Séances enregistrées sur 30 jours, toutes activités.'),
       ('timer', 'Minutes', sm.minutes, 'min', 'orange', sm.minutes_weeks, "Temps d'activité sur 30 jours."),
       ('flame', 'Calories actives', sm.kcal, 'kcal', 'red', sm.kcal_weeks, 'Calories dépensées pendant les séances, selon la montre (elle les surestime souvent).'),
       ('heart-pulse', 'Pouls moyen', sm.avg_hr, 'bpm', 'magenta', sm.hr_weeks, 'Pouls moyen des séances avec cardio.'),
   ] %}
-  <div class="metric has-pop" tabindex="0" style="--metric-color: var(--{{ colour }});">
-    <p class="caption">{{ icon(ic, 13) }}<span class="truncate">{{ label }}</span></p>
+  <div class="card p-4 has-pop" tabindex="0" style="--metric-color: var(--{{ colour }}); cursor: help;">
+    <p class="caption flex items-center gap-1.5">{{ icon(ic, 13) }}<span>{{ label }}</span></p>
     <p class="metric-value">{% if value is none %}<span style="color: var(--muted);">–</span>{% else %}{{ value }}{% if unit %}<span class="metric-unit">{{ unit }}</span>{% endif %}{% endif %}</p>
     {{ sparkline(series) }}
-    <div class="pop" role="tooltip">{{ info }}<br><span style="color: var(--muted);">La courbe : semaine par semaine, sur 8 semaines.</span></div>
+    <div class="pop" role="tooltip">{{ info }}<br><span style="color: var(--muted);">Courbe : semaine par semaine sur 8 semaines.</span></div>
   </div>
   {% endfor %}
 </div>
 
-
-{% set hm = heatmap %}
-<section class="card p-4">
-  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-    <h2 class="card-title">{{ icon('calendar', 16) }} Ton année</h2>
-    <p class="text-xs num" style="color: var(--muted);">
-      <strong style="color: var(--text-primary);">{{ hm.active_days }}</strong> jours actifs ·
-      record <strong style="color: var(--text-primary);">{{ hm.longest }}</strong> j d'affilée
-      {% if hm.current > 1 %}· en cours <strong style="color: var(--orange);">{{ hm.current }}</strong> j{% endif %}
-    </p>
-  </div>
-  <div class="heatmap-scroll">
-    <div class="heatmap" role="img" aria-label="Activité sur un an : {{ hm.active_days }} jours actifs">
-      <div class="hm-days" aria-hidden="true"><span>L</span><span></span><span>M</span><span></span><span>V</span><span></span><span></span></div>
-      {% for week in hm.weeks %}
-      <div class="hm-week">
-        <span class="hm-month" aria-hidden="true">{{ hm.months[loop.index0] }}</span>
-        {% for c in week %}
-        <span class="hm-cell l{{ c.level }}{{ ' is-future' if c.future }}"
-          {% if not c.future %}data-tip="{{ c.date[8:10] }}/{{ c.date[5:7] }}/{{ c.date[:4] }} · {% if c.sessions %}{{ c.sessions }} séance{{ 's' if c.sessions > 1 }}, {{ c.minutes }} min{% else %}repos{% endif %}"{% endif %}></span>
+<div class="sc-grid-2">
+  {% set hm = heatmap %}
+  <section class="card p-5">
+    <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+      <h2 class="card-title">{{ icon('calendar', 16) }} Ton année (52 semaines)</h2>
+      <p class="text-xs num" style="color: var(--muted);">
+        <strong style="color: var(--text-primary);">{{ hm.active_days }}</strong> jours actifs ·
+        record <strong style="color: var(--text-primary);">{{ hm.longest }}</strong> j
+        {% if hm.current > 1 %}· en cours <strong style="color: var(--orange);">{{ hm.current }}</strong> j{% endif %}
+      </p>
+    </div>
+    <div class="heatmap-scroll">
+      <div class="heatmap" role="img" aria-label="Activité sur un an : {{ hm.active_days }} jours actifs">
+        <div class="hm-days" aria-hidden="true"><span>L</span><span></span><span>M</span><span></span><span>V</span><span></span><span></span></div>
+        {% for week in hm.weeks %}
+        <div class="hm-week">
+          <span class="hm-month" aria-hidden="true">{{ hm.months[loop.index0] }}</span>
+          {% for c in week %}
+          <span class="hm-cell l{{ c.level }}{{ ' is-future' if c.future }}"
+            {% if not c.future %}data-tip="{{ c.date[8:10] }}/{{ c.date[5:7] }}/{{ c.date[:4] }} · {% if c.sessions %}{{ c.sessions }} séance{{ 's' if c.sessions > 1 }}, {{ c.minutes }} min{% else %}repos{% endif %}"{% endif %}></span>
+          {% endfor %}
+        </div>
         {% endfor %}
       </div>
-      {% endfor %}
     </div>
-  </div>
-  <div class="flex items-center justify-end gap-1 mt-2 text-[10px]" style="color: var(--muted);">
-    moins <span class="hm-cell l0"></span><span class="hm-cell l1"></span><span class="hm-cell l2"></span><span class="hm-cell l3"></span><span class="hm-cell l4"></span> plus
-  </div>
-</section>
+    <div class="flex items-center justify-end gap-1 mt-2.5 text-[10px]" style="color: var(--muted);">
+      moins <span class="hm-cell l0"></span><span class="hm-cell l1"></span><span class="hm-cell l2"></span><span class="hm-cell l3"></span><span class="hm-cell l4"></span> plus
+    </div>
+  </section>
 
-<div id="notes" class="card p-4" style="scroll-margin-top: 4.5rem;">
-  <h2 class="card-title mb-1">{{ icon('target', 16) }} Noter mes séances</h2>
+  <section class="card p-5">
+    <h2 class="card-title mb-1">{{ icon('map-pin', 16) }} Tous les trajets GPS</h2>
+    {% if route_features %}
+    <p class="text-xs mb-3" style="color: var(--muted);">Clique un trajet sur la carte pour voir les métriques de la séance.</p>
+    <div id="routesMap" style="height: 250px; border-radius: 14px; overflow: hidden; border: 1px solid var(--border);"></div>
+    {% else %}
+    <p class="text-sm text-center py-10" style="color: var(--muted);">
+      Aucun trajet GPS enregistré pour l'instant.
+    </p>
+    {% endif %}
+  </section>
+</div>
+
+<section id="notes" class="card p-5" style="scroll-margin-top: 5rem;">
+  <h2 class="card-title mb-1">{{ icon('target', 16) }} Noter ou déclarer mes séances</h2>
   <p class="text-xs mb-3" style="color: var(--muted);">
-    Ta note pèse sur le niveau des prochaines séances du même type — c'est
-    le seul signal qui vienne de toi et pas d'un capteur. Si tu as fait une
-    autre séance que celle prévue, dis-le : elle compte alors pour la
-    fatigue des muscles, ta note et ton niveau de ce type-là.
+    Ta note pèse sur le niveau des prochaines séances du même type — c'est le seul signal qui vienne de toi.
+    Si tu as fait une autre séance que celle prévue, déclare-la ici.
   </p>
   {% if error %}<p class="text-xs mb-2" style="color: var(--critical);">{{ error }}</p>{% endif %}
   <div class="divide-y" style="border-color: var(--border);">
     {% for r in rateable %}
-    <div class="py-2.5" style="border-color: var(--border);">
+    <div class="py-3" style="border-color: var(--border);">
       <form method="post" action="/feedback" class="flex flex-wrap items-center justify-between gap-2">
         <input type="hidden" name="date" value="{{ r.date }}">
         <input type="hidden" name="next" value="sessions">
@@ -89,11 +100,11 @@
           {% endfor %}
         </div>
       </form>
-      <details class="mt-1">
+      <details class="mt-1.5">
         <summary class="cursor-pointer text-xs link">Ce n'est pas ce que j'ai fait</summary>
         <form method="post" action="/sessions/done" class="flex flex-wrap items-center gap-2 mt-2">
           <input type="hidden" name="date" value="{{ r.date }}">
-          <select name="session_type" class="rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border);">
+          <select name="session_type" class="rounded-xl border px-3 py-1.5 text-sm" style="border-color: var(--border);">
             {% for value, label in done_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
           </select>
           <button class="btn btn-sm">Enregistrer</button>
@@ -105,37 +116,41 @@
     {% endfor %}
   </div>
 
-  <form method="post" action="/sessions/done" class="mt-3 pt-3 flex flex-wrap items-end gap-2" style="border-top: 1px solid var(--border);">
-    <p class="caption w-full">J'ai fait une séance qui n'est pas listée</p>
+  <form method="post" action="/sessions/done" class="mt-4 pt-3 flex flex-wrap items-end gap-2.5" style="border-top: 1px solid var(--border);">
+    <p class="caption w-full">Déclarer une séance passée non listée</p>
     <label class="text-xs" style="color: var(--text-secondary);">Le
       <input type="date" name="date" required value="{{ today }}" min="{{ min_declare }}" max="{{ today }}"
-        class="block mt-1 rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border);">
+        class="block mt-1 rounded-xl border px-3 py-1.5 text-sm" style="border-color: var(--border);">
     </label>
     <label class="text-xs" style="color: var(--text-secondary);">J'ai fait
-      <select name="session_type" class="block mt-1 rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border);">
+      <select name="session_type" class="block mt-1 rounded-xl border px-3 py-1.5 text-sm" style="border-color: var(--border);">
         {% for value, label in session_label_fr.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
       </select>
     </label>
     <button class="btn btn-primary btn-sm">Ajouter</button>
   </form>
-</div>
+</section>
 
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-1">Tous les trajets -- toute activite</h2>
-  {% if route_features %}
-  <p class="text-xs mb-3" style="color: var(--muted);">Clique un trajet pour voir la seance.</p>
-  <div id="routesMap" style="height: 320px; border-radius: 0.75rem;"></div>
-  {% else %}
-  <p class="text-sm text-center py-8" style="color: var(--muted);">
-    Aucun trajet GPS enregistre pour l'instant.
-  </p>
-  {% endif %}
+{% if weeks %}
+<div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+  <h2 class="text-base font-semibold">Journal des séances</h2>
+  <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filtrer par type">
+    <button type="button" class="filter-chip" data-sess-filter="" aria-pressed="true">Toutes</button>
+    {% set seen_labels = [] %}
+    {% for s in sessions %}
+      {% if s.label not in seen_labels %}
+        {% set _ = seen_labels.append(s.label) %}
+        <button type="button" class="filter-chip capitalize" data-sess-filter="{{ s.label | lower }}" aria-pressed="false">{{ s.label }}</button>
+      {% endif %}
+    {% endfor %}
+  </div>
 </div>
+{% endif %}
 
 {% for week in weeks %}
-<section class="card p-4 session-week">
-  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
-    <h2 class="card-title">{{ icon('calendar', 16) }} {{ week.label }}</h2>
+<section class="card p-5 session-week">
+  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
+    <h3 class="card-title">{{ icon('calendar', 16) }} {{ week.label }}</h3>
     <p class="text-xs num" style="color: var(--muted);">
       <strong style="color: var(--text-primary);">{{ week.sessions | length }}</strong> séance{{ 's' if week.sessions | length > 1 }}
       · <strong style="color: var(--text-primary);">{{ week.minutes }}</strong> min
@@ -144,15 +159,15 @@
   </div>
   <ul class="session-list">
     {% for s in week.sessions %}
-    <li id="session-{{ s.uuid }}" class="session-row" style="--day: var(--{{ s.style.colour }});">
+    <li id="session-{{ s.uuid }}" class="session-row" data-sess-label="{{ s.label | lower }}" style="--day: var(--{{ s.style.colour }});">
       <span class="session-icon">{{ icon(s.style.icon, 18) }}</span>
       <div class="min-w-0 flex-1">
         <p class="text-sm font-semibold truncate">{{ s.title or s.label | capitalize }}</p>
         <p class="text-xs mt-0.5" style="color: var(--muted);">
           {{ day_label(s.date) | capitalize }} · {{ s.start_hm }}
-          · <span class="capitalize">{{ s.label }}</span>{% if not s.is_corrected %} <span title="Catégorie détectée par Garmin, parfois peu fiable pour le tapis et la calisthénie">(Garmin)</span>{% endif %}
+          · <span class="capitalize">{{ s.label }}</span>{% if not s.is_corrected %} <span title="Catégorie détectée par Garmin">(Garmin)</span>{% endif %}
         </p>
-        <div class="flex flex-wrap gap-1.5 mt-1.5">
+        <div class="flex flex-wrap gap-1.5 mt-2">
           <span class="chip">{{ icon('timer', 12) }}<span class="num">{{ s.duration_min }}</span> min</span>
           {% if s.avg_hr %}<span class="chip" style="--chip: var(--red);">{{ icon('heart-pulse', 12) }}<span class="num">{{ s.avg_hr }}</span> moy · <span class="num">{{ s.max_hr }}</span> max</span>{% endif %}
           {% if s.kcal %}<span class="chip" style="--chip: var(--orange);">{{ icon('flame', 12) }}<span class="num">{{ s.kcal }}</span> kcal</span>{% endif %}
@@ -182,7 +197,7 @@
           <summary class="text-xs link cursor-pointer list-none">corriger</summary>
           <form method="post" action="/sessions/{{ s.uuid }}/label" class="fix-form card p-2">
             <input name="label" placeholder="{{ s.auto_label }}" value="{{ s.label if s.is_corrected else '' }}"
-              class="rounded-lg border px-2 py-1 text-xs w-32" style="border-color: var(--border);">
+              class="rounded-xl border px-2.5 py-1 text-xs w-36" style="border-color: var(--border);">
             <button type="submit" class="btn btn-primary btn-sm">OK</button>
           </form>
         </details>
@@ -192,7 +207,7 @@
   </ul>
 </section>
 {% else %}
-<div class="card p-5 text-sm text-center" style="color: var(--muted);">Aucune séance enregistrée.</div>
+<div class="card p-6 text-sm text-center" style="color: var(--muted);">Aucune séance enregistrée.</div>
 {% endfor %}
 
 {% endblock %}
@@ -200,8 +215,7 @@
 {% block scripts %}
 <div id="hr-tip" class="float-tip" role="tooltip" hidden></div>
 <script>
-  // The year: a day's cell says its date and what was done, under the
-  // pointer or a tap. The latest weeks are scrolled into view on a phone.
+  // Heatmap tooltips
   (() => {
     const tip = document.getElementById('hr-tip');
     const scroller = document.querySelector('.heatmap-scroll');
@@ -218,9 +232,26 @@
       cell.addEventListener('pointerleave', () => { tip.hidden = true; });
     });
   })();
-</script>
-<script>
-  // A session's heart-rate line: the minute and the pulse under the pointer.
+
+  // Activity type filter pills
+  (() => {
+    const btns = document.querySelectorAll('[data-sess-filter]');
+    btns.forEach((b) => b.addEventListener('click', () => {
+      const wanted = b.dataset.sessFilter;
+      btns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      document.querySelectorAll('.session-week').forEach((sec) => {
+        let visible = 0;
+        sec.querySelectorAll('.session-row').forEach((row) => {
+          const ok = !wanted || row.dataset.sessLabel === wanted;
+          row.style.display = ok ? '' : 'none';
+          if (ok) visible++;
+        });
+        sec.style.display = visible ? '' : 'none';
+      });
+    }));
+  })();
+
+  // HR curve scrubbing
   (() => {
     const tip = document.getElementById('hr-tip');
     document.querySelectorAll('.hr-curve').forEach((box) => {
@@ -232,7 +263,7 @@
         const t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
         const i = Math.round(t * (curve.length - 1));
         tip.textContent = `${Math.round(t * minutes)} min · ${curve[i]} bpm` +
-          (curve[i] === hi ? ' · le plus haut' : curve[i] === lo ? ' · le plus bas' : '');
+          (curve[i] === hi ? ' · max' : curve[i] === lo ? ' · min' : '');
         tip.hidden = false;
         tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX - tip.offsetWidth / 2)) + 'px';
         tip.style.top = (r.top - tip.offsetHeight - 8) + 'px';
@@ -245,25 +276,36 @@
 </script>
 {% if route_features %}
 <script>
-const routeFeatures = {{ route_features|tojson }};
-const map = L.map('routesMap');
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  attribution: '&copy; OpenStreetMap contributors', maxZoom: 19,
-}).addTo(map);
-const routeColor = getComputedStyle(document.documentElement).getPropertyValue('--blue');
-const layers = routeFeatures.map(f => {
-  const line = L.polyline(f.points, { color: routeColor, weight: 3, opacity: 0.55 }).addTo(map);
-  const parts = [`<strong>${f.label}</strong> -- ${f.date}`];
-  if (f.duration_min) parts.push(`${f.duration_min} min`);
-  if (f.avg_hr) parts.push(`${f.avg_hr} bpm moy / ${f.max_hr} max`);
-  if (f.kcal) parts.push(`${f.kcal} kcal`);
-  parts.push(`<a href="#session-${f.uuid}">Voir la seance -&gt;</a>`);
-  line.bindPopup(parts.join('<br>'));
-  line.on('mouseover', () => line.setStyle({ opacity: 1, weight: 5 }));
-  line.on('mouseout', () => line.setStyle({ opacity: 0.55, weight: 3 }));
-  return line;
-});
-map.fitBounds(L.featureGroup(layers).getBounds(), { padding: [16, 16] });
+(() => {
+  const routeFeatures = {{ route_features|tojson }};
+  const map = L.map('routesMap');
+  const tileUrl = (theme) => theme === 'light'
+    ? 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png'
+    : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+  const curTheme = () => document.documentElement.getAttribute('data-theme')
+    || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  let tiles = L.tileLayer(tileUrl(curTheme()), {
+    attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 19,
+  }).addTo(map);
+  window.addEventListener('sc:themechange', (e) => {
+    const nextUrl = tileUrl((e.detail && e.detail.theme) || curTheme());
+    tiles.setUrl(nextUrl);
+  });
+  const routeColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+  const layers = routeFeatures.map(f => {
+    const line = L.polyline(f.points, { color: routeColor, weight: 3, opacity: 0.72 }).addTo(map);
+    const parts = [`<strong>${f.label}</strong> · ${f.date}`];
+    if (f.duration_min) parts.push(`${f.duration_min} min`);
+    if (f.avg_hr) parts.push(`${f.avg_hr} bpm moy / ${f.max_hr} max`);
+    if (f.kcal) parts.push(`${f.kcal} kcal`);
+    parts.push(`<a href="#session-${f.uuid}">Voir la séance →</a>`);
+    line.bindPopup(parts.join('<br>'));
+    line.on('mouseover', () => line.setStyle({ opacity: 1, weight: 5 }));
+    line.on('mouseout', () => line.setStyle({ opacity: 0.72, weight: 3 }));
+    return line;
+  });
+  map.fitBounds(L.featureGroup(layers).getBounds(), { padding: [18, 18] });
+})();
 </script>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,383 @@
+{% extends "base.html" %}
+{% from "_bodymap.html" import body_figure %}
+{% block title %}Muscles & Charge - Smart Coach{% endblock %}
+{% block content %}
+
+<!-- 1. Anatomical Interactive 3-Mode Muscle Map + Tap Inspector -->
+<section class="card p-5 sm:p-6">
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div>
+      <h1 class="card-title text-base">{{ icon('activity', 18) }} Carte musculaire &amp; récupération</h1>
+      <p class="text-xs mt-0.5" style="color: var(--muted);">Clique ou survole une zone anatomique pour voir sa charge, fatigue et délai de récupération.</p>
+    </div>
+    <div class="seg" role="group" aria-label="Mode de lecture">
+      <button type="button" data-map="fatigue" aria-pressed="true">Fatigue</button>
+      <button type="button" data-map="volume" aria-pressed="false">Volume 7 j</button>
+      <button type="button" data-map="neglect" aria-pressed="false">Délaissés</button>
+    </div>
+  </div>
+
+  {% if recovery_fig %}
+  <div class="sc-grid-7-5 items-center">
+    <div>
+      <div class="muscle-map" data-map-panel="fatigue">
+        {{ body_figure(recovery_fig, 280) }}
+        <div class="map-legend">
+          <span><i class="bm-hot"></i> fatigué</span>
+          <span><i class="bm-warm"></i> en récupération</span>
+          <span><i class="bm-ok"></i> prêt</span>
+          <span><i class="bm-idle"></i> inactif 7 j</span>
+        </div>
+      </div>
+      <div class="muscle-map" data-map-panel="volume" hidden>
+        {{ body_figure(volume_fig, 280) }}
+        <div class="map-legend">
+          <span><i class="bm-v3"></i> le plus travaillé</span>
+          <span><i class="bm-v2"></i> moyen</span>
+          <span><i class="bm-v1"></i> peu</span>
+          <span><i class="bm-idle"></i> rien sur 7 j</span>
+        </div>
+      </div>
+      <div class="muscle-map" data-map-panel="neglect" hidden>
+        {{ body_figure(neglect_fig, 280) }}
+        <div class="map-legend">
+          <span><i class="bm-base"></i> travaillé 7 j</span>
+          <span><i class="bm-n1"></i> 8 à 14 j</span>
+          <span><i class="bm-n2"></i> 15 à 30 j</span>
+          <span><i class="bm-n3"></i> +1 mois</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-3">
+      <div id="muscle-detail" class="muscle-detail" aria-live="polite">
+        <p class="text-xs text-center py-3" style="color: var(--muted);">{{ icon('target', 13) }} Sélectionne un muscle sur la silhouette.</p>
+      </div>
+
+      {% if tired %}
+      <div class="sc-tile p-3.5">
+        <p class="caption mb-2">Muscles sollicités</p>
+        <ul class="text-xs space-y-2">
+          {% for t in tired[:6] %}
+          <li>
+            <div class="flex items-baseline justify-between gap-2">
+              <span><strong>{{ t.label }}</strong> · {{ 'fatigué' if t.state == 'fatigued' else 'en récupération' }}</span>
+              {% if t.cause %}<span class="truncate" style="color: var(--muted);">{{ t.cause | lower }}{% if t.when %}, {{ t.when }}{% endif %}</span>{% endif %}
+            </div>
+            <div class="fatigue-bar mt-1"><span style="width: {{ [100 * t.fatigue / 1.5, 100] | min | round }}%; background: var(--{{ 'critical' if t.state == 'fatigued' else 'warning' }});"></span></div>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% else %}
+      <div class="sc-tile p-3.5 text-xs" style="color: var(--good);">
+        {{ icon('check', 13) }} Tous les groupes musculaires sont prêts.
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <p class="text-sm text-center py-6" style="color: var(--muted);">Aucune donnée musculaire disponible pour l'instant.</p>
+  {% endif %}
+</section>
+
+<!-- 2. Training Load (CTL/ATL/TSB) & Level Progression -->
+<div class="sc-grid-2">
+  <section class="card p-5 space-y-3">
+    <h2 class="card-title">{{ icon('gauge', 16) }} Charge d'entraînement (30 jours)</h2>
+    <p class="text-xs" style="color: var(--muted);">
+      Forme (CTL, 42 j) et fatigue (ATL, 7 j) calculées depuis durée × niveau ; un RPE enregistré pondère l'effort libre.
+    </p>
+    {% if latest_load %}
+    <div class="grid grid-cols-3 gap-2">
+      <div class="stat-tile has-pop" tabindex="0">
+        <div class="stat-value">{{ "%.0f"|format(latest_load.ctl) }}</div>
+        <div class="stat-label">Forme (CTL)</div>
+        <div class="pop left" role="tooltip">Charge moyenne des 42 derniers jours.</div>
+      </div>
+      <div class="stat-tile has-pop" tabindex="0">
+        <div class="stat-value">{{ "%.0f"|format(latest_load.atl) }}</div>
+        <div class="stat-label">Fatigue (ATL)</div>
+        <div class="pop" role="tooltip">Charge aiguë des 7 derniers jours.</div>
+      </div>
+      <div class="stat-tile has-pop" tabindex="0">
+        <div class="stat-value" style="color: var(--{{ 'good' if latest_load.tsb >= 0 else 'critical' }});">{{ "%+.0f"|format(latest_load.tsb) }}</div>
+        <div class="stat-label">Forme nette (TSB)</div>
+        <div class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">Forme moins fatigue. Positif : reposé ; très négatif (&lt; −20) : surmenage.</div>
+      </div>
+    </div>
+    {% endif %}
+    <div style="height: 190px;"><canvas id="loadChart"></canvas></div>
+    <div style="height: 110px;"><canvas id="tsbChart"></canvas></div>
+  </section>
+
+  <section class="card p-5 space-y-3">
+    <h2 class="card-title">{{ icon('trending-up', 16) }} Progression des niveaux</h2>
+    <p class="text-xs" style="color: var(--muted);">Évolution de tes niveaux de séance dans le temps (échelle 0 à 10).</p>
+    <div style="height: 310px;"><canvas id="levelChart"></canvas></div>
+  </section>
+</div>
+
+<!-- 3. Effort Progression & Level Decision History -->
+<div class="sc-grid-2">
+  {% if effort_progression %}
+  <section class="card p-5">
+    <h2 class="card-title mb-3">{{ icon('zap', 16) }} Séances : dernière vs précédente</h2>
+    <div class="space-y-3">
+      {% for label, entry in effort_progression.items() %}
+      <div class="sc-tile p-3">
+        <div class="flex justify-between items-baseline">
+          <span class="text-sm font-semibold capitalize">{{ label|replace("_", " ") }}</span>
+          <span class="text-xs num" style="color: var(--muted);">{{ entry.sessions }} séance{{ "s" if entry.sessions != 1 }} / {{ entry.window_days }} j</span>
+        </div>
+        {% if entry.change is defined %}
+        <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs">
+          {% for field, move in entry.change.items() %}
+          {% set better = (move.delta > 0) if move.direction == 'higher_is_more_work' else (move.delta < 0) %}
+          <span style="color: {{ 'var(--good)' if better and move.delta != 0 else ('var(--muted)' if move.delta == 0 else 'var(--text-secondary)') }};">
+            {{ field|replace("_", " ") }} {{ '%+g'|format(move.delta) }}
+          </span>
+          {% endfor %}
+          <span style="color: var(--muted);">vs il y a {{ entry.days_between }} j</span>
+        </div>
+        {% else %}
+        <p class="text-xs mt-1" style="color: var(--muted);">Première séance de ce type — rien à comparer.</p>
+        {% endif %}
+        {% if entry.per_week is defined %}
+        <p class="text-xs mt-1" style="color: var(--muted);">
+          Tendance/sem : {% for field, slope in entry.per_week.items() %}{{ field|replace("_", " ") }} {{ '%+g'|format(slope) }}{{ ", " if not loop.last }}{% endfor %}
+        </p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if level_history %}
+  <section class="card p-5">
+    <h2 class="card-title mb-3">{{ icon('calendar', 16) }} Décisions de niveau</h2>
+    <ul class="text-xs space-y-2.5 max-h-96 overflow-y-auto pr-1">
+      {% for row in level_history %}
+      <li class="flex gap-3 sc-tile p-2.5">
+        <span class="shrink-0 w-20 num font-medium" style="color: var(--muted);">{{ row.local_date }}</span>
+        <span class="min-w-0">
+          <span class="font-semibold">{{ session_label_fr.get(row.session_type, row.session_type) }}</span>
+          {% if (row.tier or 'train') == 'train' %}
+          · niveau <strong>{{ row.level }}</strong>
+          {% if row.level_reason %}<br><span style="color: var(--text-secondary);">{{ row.level_reason }}</span>{% endif %}
+          {% else %}
+          · {{ 'repos' if row.tier == 'rest' else 'récupération' }}
+          {% if row.tier_reason %}<br><span style="color: var(--text-secondary);">{{ row.tier_reason }}</span>{% endif %}
+          {% endif %}
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+
+<!-- 3b. Personal Records & Logged Loads -->
+<section class="card p-5 space-y-3" id="records">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="card-title">{{ icon('award', 16) }} Records personnels (charges &amp; séries)</h2>
+    <a href="/seance" class="btn btn-sm">{{ icon('play', 12) }} Saisir en séance guidée</a>
+  </div>
+  {% if personal_records %}
+  <div class="grid sm:grid-cols-3 gap-2.5">
+    {% for pr in personal_records[:9] %}
+    <div class="sc-tile p-3 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <p class="text-sm font-medium truncate">{{ pr.move_name }}</p>
+        <p class="text-[11px] num" style="color: var(--muted);">{{ pr.local_date[8:10] }}/{{ pr.local_date[5:7] }}/{{ pr.local_date[:4] }}{% if pr.est_1rm %} · 1RM est. {{ '%g' % pr.est_1rm }} kg{% endif %}</p>
+      </div>
+      <span class="sc-pr-badge shrink-0 num">
+        {% if pr.weight_kg %}{{ '%g' % pr.weight_kg }} kg{% endif %}{% if pr.weight_kg and pr.reps %} × {% endif %}{% if pr.reps %}{{ pr.reps }}{% elif pr.duration_sec %}{{ pr.duration_sec }} s{% endif %}
+      </span>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-xs" style="color: var(--muted);">
+    Aucune charge enregistrée pour l'instant. Saisis tes poids et répétitions directement pendant la <a href="/seance" class="link">séance guidée</a> pour suivre tes records.
+  </p>
+  {% endif %}
+</section>
+
+<!-- 4. Per-Session Detailed History & 4-Week Comparison -->
+{% macro history_item(r) %}
+{% set snap = r.snapshot %}
+<li class="py-2.5" style="border-color: var(--border);">
+  <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+    <span class="num text-xs w-12 shrink-0" style="color: var(--muted);">{{ r.date[8:10] }}/{{ r.date[5:7] }}</span>
+    <span class="font-medium">niveau {{ r.level }}</span>
+    {% if r.rating %}<span class="badge" style="--badge: var({{ '--accent' if r.rating == 'bien' else ('--orange' if r.rating == 'trop dur' else '--blue') }});">{{ r.rating }}</span>{% endif %}
+    {% if not r.planned %}<span class="badge" style="--badge: var(--muted);">hors plan</span>{% endif %}
+    {% if r.done == 'unknown' %}<span class="text-xs" style="color: var(--muted);">aucune activité enregistrée</span>{% endif %}
+  </div>
+  <p class="text-xs mt-0.5 ml-14" style="color: var(--text-secondary);">
+    {% if snap.moves is defined %}
+    {{ snap.rounds }} tour{{ 's' if snap.rounds != 1 }}{% if snap.duration_min %} · {{ snap.duration_min }} min prévues{% endif %}{% if r.minutes %} · {{ r.minutes }} min faites{% endif %}
+    {% if r.totals.reps %} · {{ r.totals.reps }} reps{% endif %}{% if r.totals.work_sec %} · {{ r.totals.work_sec }} s d'effort{% endif %}
+    <br><span style="color: var(--muted);">{% for m in snap.moves %}{{ m.name }} {{ m.amount }}{{ ' s' if m.unit == 's' }}{{ '/jambe' if m.per_leg }}{{ ' · ' if not loop.last }}{% endfor %}{% for m in snap.after %}{{ ' · ' if loop.first }}à la fin : {{ m.name }} {{ m.amount }}{{ ' s' if m.unit == 's' }}{% endfor %}</span>
+    {% else %}
+    {{ '%g' % snap.speed_kmh }} km/h · pente {{ '%g' % snap.incline_pct }} % · {{ snap.duration_min }} min{% if r.minutes %} · {{ r.minutes }} min faites{% endif %}
+    {% endif %}
+    {% if r.approx %}<span style="color: var(--muted);"> · reconstruit*</span>{% endif %}
+  </p>
+</li>
+{% endmacro %}
+
+{% if history_types %}
+<section class="card p-5" id="historique">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <h2 class="card-title">{{ icon('dumbbell', 16) }} Historique détaillé par séance</h2>
+    <nav class="seg" aria-label="Type de séance">
+      {% for t in history_types %}
+      <a href="/muscles?seance={{ t }}#historique" aria-current="{{ 'true' if t == history_type else 'false' }}">{{ session_label_fr.get(t, t) }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+
+  {% if history_compare %}
+  {% set c = history_compare %}
+  <p class="caption mb-2">Il y a {{ c.days }} jours ({{ c.then_date[8:10] }}/{{ c.then_date[5:7] }}) → dernière ({{ c.now_date[8:10] }}/{{ c.now_date[5:7] }})</p>
+  <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+    {% for label, f in c.fields.items() %}
+    <div class="metric" style="--metric-color: var({{ '--good' if f.delta > 0 else '--muted' }});">
+      <p class="caption">{{ label }}</p>
+      <p class="metric-value" style="font-size: 1.05rem;">{{ '%g' % f.then }} → {{ '%g' % f.now }}</p>
+      <p class="text-xs num" style="color: {{ 'var(--good)' if f.delta > 0 else ('var(--muted)' if f.delta == 0 else 'var(--text-secondary)') }};">{{ '%+g' % f.delta if f.delta else 'pareil' }}</p>
+    </div>
+    {% endfor %}
+  </div>
+  {% if c.moves %}
+  <ul class="text-xs mt-2.5 space-y-0.5" style="color: var(--text-secondary);">
+    {% for m in c.moves %}
+    <li>{% if m.new %}<span style="color: var(--good);">nouveau</span> · {{ m.name }} {{ m.now }}{{ ' s' if m.unit == 's' }}
+      {% elif m.then_name %}{{ m.then_name }} {{ m.then }}{{ ' s' if m.unit == 's' }} → <span style="color: var(--good);">{{ m.name }}</span> {{ m.now }}{{ ' s' if m.unit == 's' }}
+      {% else %}{{ m.name }} {{ m.then }} → {{ m.now }}{{ ' s' if m.unit == 's' }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if c.harder %}
+  <p class="text-xs mt-1.5" style="color: var(--muted);">En vert : passé à une version plus dure du mouvement. Moins de répétitions peut donc rester un progrès.</p>
+  {% endif %}
+  {% elif history_rows %}
+  <p class="text-xs mb-1" style="color: var(--muted);">Une seule séance pour l'instant — la comparaison viendra avec la suivante.</p>
+  {% endif %}
+
+  <ul class="divide-y mt-3" style="border-color: var(--border);">
+    {% for r in history_rows[:8] %}{{ history_item(r) }}{% endfor %}
+  </ul>
+  {% if history_rows | length > 8 %}
+  <details class="mt-2">
+    <summary class="cursor-pointer text-sm font-medium link">Séances plus anciennes ({{ history_rows[8:30] | length }})</summary>
+    <ul class="divide-y mt-1" style="border-color: var(--border);">
+      {% for r in history_rows[8:30] %}{{ history_item(r) }}{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if history_rows[:30] | selectattr('approx') | list %}
+  <p class="text-xs mt-2" style="color: var(--muted);">* Séance reconstruite d'après le niveau.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Interactive Body Map (Fatigue / Volume / Neglected)
+  (() => {
+    const info = {{ muscle_info | tojson }};
+    const box = document.getElementById('muscle-detail');
+    if (!box) return;
+    const words = { fatigued: 'fatigué', recovering: 'en récupération', ready: 'prêt' };
+    const colour = { fatigued: 'critical', recovering: 'warning', ready: 'good' };
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    let pinned = null;
+    const show = (key) => {
+      const m = info[key];
+      if (!m) return;
+      document.querySelectorAll('.muscle-map path.is-picked').forEach((p) => p.classList.remove('is-picked'));
+      document.querySelectorAll(`.muscle-map path[data-muscle="${key}"]`).forEach((p) => p.classList.add('is-picked'));
+      const state = !m.worked && m.state === 'ready' ? 'pas travaillé cette semaine' : words[m.state];
+      box.innerHTML =
+        `<div class="flex items-baseline justify-between gap-2">
+           <span class="text-sm font-semibold">${esc(m.label)}</span>
+           <span class="text-xs font-semibold" style="color: var(--${colour[m.state]});">${esc(state)}</span>
+         </div>
+         <div class="fatigue-bar mt-2"><span style="width: ${m.pct}%; background: var(--${colour[m.state]});"></span></div>
+         <p class="text-xs mt-2" style="color: var(--text-secondary);">` +
+        (m.cause ? `Surtout ${esc(m.cause.toLowerCase())}${m.when ? ', ' + esc(m.when) : ''}. ` : '') +
+        (m.ready_in ? `Prêt dans environ <strong>${esc(m.ready_in)}</strong>.` : (m.worked ? 'Prêt à travailler.' : 'Rien ne l\'a sollicité ces 7 derniers jours.')) +
+        `</p><p class="text-xs mt-1" style="color: var(--muted);">` +
+        `Volume semaine : <strong style="color: var(--text-primary);">${m.volume_pct} %</strong> · ` +
+        (m.last ? `dernier travail : <strong style="color: var(--text-primary);">${esc(m.last)}</strong>` : 'inactif depuis 2 mois') +
+        `</p>`;
+    };
+    document.querySelectorAll('[data-map]').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('[data-map]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      document.querySelectorAll('[data-map-panel]').forEach((panel) => { panel.hidden = panel.dataset.mapPanel !== b.dataset.map; });
+      if (pinned) show(pinned);
+    }));
+    document.querySelectorAll('.muscle-map path[data-muscle]').forEach((p) => {
+      p.addEventListener('click', () => { pinned = p.dataset.muscle; show(pinned); });
+      p.addEventListener('mouseenter', () => show(p.dataset.muscle));
+      p.addEventListener('mouseleave', () => { if (pinned) show(pinned); });
+    });
+  })();
+
+  // Charts: Load (CTL/ATL), TSB, Levels
+  (() => {
+    const css = getComputedStyle(document.documentElement);
+    const grid = css.getPropertyValue('--grid').trim();
+    const good = css.getPropertyValue('--good').trim();
+    const critical = css.getPropertyValue('--critical').trim();
+    const [c1, c2, c3, c4] = window.CHART_COLORS;
+    const dates = {{ dates|tojson }};
+
+    new Chart(document.getElementById('loadChart'), {
+      type: 'line',
+      data: { labels: dates, datasets: [
+        { label: 'Forme (CTL)', data: {{ ctl_values|tojson }}, borderColor: c3,
+          borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true },
+        { label: 'Fatigue (ATL)', data: {{ atl_values|tojson }}, borderColor: c4,
+          borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true },
+      ]},
+      options: { plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
+        scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid } } } },
+    });
+
+    const tsbValues = {{ tsb_values|tojson }};
+    new Chart(document.getElementById('tsbChart'), {
+      type: 'bar',
+      data: { labels: dates, datasets: [{
+        label: 'Forme nette (TSB)', data: tsbValues,
+        backgroundColor: tsbValues.map(v => v === null ? grid : (v >= 0 ? good : critical)),
+        borderRadius: 3, maxBarThickness: 10,
+      }]},
+      options: { plugins: { legend: { display: false } },
+        scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid } } } },
+    });
+
+    const levelColors = { treadmill: c1, lower_body: c2, upper_body: c3, calisthenics: c4, kettlebell: css.getPropertyValue('--magenta').trim() };
+    const levelLabels = {{ session_label_fr|tojson }};
+    const levelSeries = {{ level_series|tojson }};
+    new Chart(document.getElementById('levelChart'), {
+      type: 'line',
+      data: {
+        labels: {{ level_labels|tojson }},
+        datasets: Object.keys(levelSeries).map(key => ({
+          label: levelLabels[key], data: levelSeries[key], borderColor: levelColors[key] || c1,
+          borderWidth: 2, pointRadius: 0, tension: 0.25, spanGaps: true,
+        })),
+      },
+      options: { plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
+        scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid }, suggestedMin: 0, suggestedMax: 10 } } },
+    });
+  })();
+</script>
+{% endblock %}
