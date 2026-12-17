@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}Bilan hebdomadaire - Smart Coach{% endblock %}
+{% block content %}
+
+<section class="card p-5">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <p class="caption">Sunday Review · 7 jours</p>
+      <h1 class="card-title text-base mt-0.5">{{ icon('bar-chart', 18) }} Bilan du {{ review.start_date[8:10] }}/{{ review.start_date[5:7] }} au {{ review.end_date[8:10] }}/{{ review.end_date[5:7] }}</h1>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="/bilan?date={{ prev_date }}" class="btn btn-sm">{{ icon('arrow-left', 13) }} Semaine préc.</a>
+      {% if next_date %}
+      <a href="/bilan?date={{ next_date }}" class="btn btn-sm">Semaine suiv. {{ icon('arrow-right', 13) }}</a>
+      {% endif %}
+      <a href="/rapport-medical" class="btn btn-primary btn-sm">{{ icon('stethoscope', 13) }} Rapport médical</a>
+    </div>
+  </div>
+</section>
+
+<!-- #1 Priority Callout -->
+<section class="hero-card p-6" style="--hero-tint: color-mix(in srgb, var(--accent) 14%, transparent);">
+  <p class="caption">Priorité unique pour la semaine prochaine</p>
+  <div class="flex flex-wrap items-center justify-between gap-4 mt-2">
+    <div class="flex items-start gap-3.5 min-w-0 flex-1">
+      <div class="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0" style="background: var(--accent-soft); color: var(--accent-text);">
+        {{ icon(review.priority.icon, 20) }}
+      </div>
+      <div>
+        <h2 class="text-lg font-bold">{{ review.priority.title }}</h2>
+        <p class="text-sm mt-1" style="color: var(--text-secondary);">{{ review.priority.detail }}</p>
+      </div>
+    </div>
+    <a href="{{ review.priority.href }}" class="btn btn-primary btn-sm shrink-0">Agir {{ icon('arrow-right', 13) }}</a>
+  </div>
+</section>
+
+<!-- 4 Core KPI Bento Tiles -->
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+  <div class="card p-4 space-y-1">
+    <p class="caption">{{ icon('dumbbell', 12) }} Adhérence</p>
+    <p class="metric-value num">
+      {% if review.adherence.planned %}{{ review.adherence.done }} / {{ review.adherence.planned }}{% else %}{{ review.period.sessions or 0 }}{% endif %}
+    </p>
+    <p class="text-xs" style="color: var(--muted);">
+      {% if review.adherence.pct is not none %}{{ review.adherence.pct }} % prévues{% else %}séances libres{% endif %}
+      {% if review.period.active_min %} · {{ review.period.active_min }} min{% endif %}
+    </p>
+  </div>
+
+  <div class="card p-4 space-y-1">
+    <p class="caption">{{ icon('flame', 12) }} Nutrition (7 j)</p>
+    <p class="metric-value num">{{ review.nutrition.avg_kcal or '–' }}{% if review.nutrition.avg_kcal %}<span class="metric-unit">kcal/j</span>{% endif %}</p>
+    <p class="text-xs" style="color: var(--muted);">
+      Prot. {{ review.nutrition.avg_protein_g or '–' }} g/j
+      {% if review.nutrition.kcal_delta_total is not none %} · {{ '%+d'|format(review.nutrition.kcal_delta_total) }} kcal net{% endif %}
+    </p>
+  </div>
+
+  <div class="card p-4 space-y-1">
+    <p class="caption">{{ icon('scale', 12) }} Poids lissé</p>
+    <p class="metric-value num">
+      {% if review.weight_rate_kg is not none %}{{ '%+.2f'|format(review.weight_rate_kg) | replace('.', ',') }}<span class="metric-unit">kg/sem</span>{% else %}–{% endif %}
+    </p>
+    <p class="text-xs" style="color: var(--muted);">
+      {% if review.weight_trend and review.weight_trend.current is defined %}Moy. 14 j : {{ review.weight_trend.current }} kg{% else %}Tendance sur 4 semaines{% endif %}
+    </p>
+  </div>
+
+  <div class="card p-4 space-y-1">
+    <p class="caption">{{ icon('moon', 12) }} Récupération</p>
+    <p class="metric-value num">
+      {% if review.recovery.sleep_avg_h is not none %}{{ review.recovery.sleep_avg_h | replace('.', ',') }}<span class="metric-unit">h/nuit</span>{% else %}–{% endif %}
+    </p>
+    <p class="text-xs" style="color: var(--muted);">
+      {% if review.recovery.hrv_avg is not none %}VFC {{ review.recovery.hrv_avg | round | int }} ms{% if review.recovery.hrv_delta is not none %} ({{ '%+.0f'|format(review.recovery.hrv_delta) }}){% endif %}{% endif %}
+      {% if review.recovery.rhr_avg is not none %} · FC {{ review.recovery.rhr_avg }} bpm{% endif %}
+    </p>
+  </div>
+</div>
+
+<div class="sc-grid-2">
+  <section class="card p-5 space-y-3">
+    <h2 class="card-title">{{ icon('activity', 16) }} Charge &amp; Groupes musculaires</h2>
+    {% if review.load_now %}
+    <div class="grid grid-cols-3 gap-2">
+      <div class="sc-tile p-3 text-center">
+        <p class="caption">CTL (forme)</p>
+        <p class="text-lg font-bold num">{{ review.load_now.ctl | round | int }}</p>
+        {% if review.load_delta_ctl is not none %}<p class="text-[11px] num" style="color: var(--muted);">{{ '%+.1f'|format(review.load_delta_ctl) }} / 7j</p>{% endif %}
+      </div>
+      <div class="sc-tile p-3 text-center">
+        <p class="caption">ATL (fatigue)</p>
+        <p class="text-lg font-bold num">{{ review.load_now.atl | round | int }}</p>
+      </div>
+      <div class="sc-tile p-3 text-center">
+        <p class="caption">TSB (forme nette)</p>
+        <p class="text-lg font-bold num" style="color: var(--{{ 'good' if review.load_now.tsb >= 0 else 'warning' }});">{{ '%+.0f'|format(review.load_now.tsb) }}</p>
+      </div>
+    </div>
+    {% endif %}
+    {% if review.worked_muscles %}
+    <div>
+      <p class="caption mb-1.5">Plus sollicités cette semaine</p>
+      <div class="flex flex-wrap gap-1.5">
+        {% for wm in review.worked_muscles %}
+        <span class="chip" style="--chip: var(--accent);">{{ wm.label }} <span class="num">{{ wm.volume }}</span></span>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    {% if review.neglected_muscles %}
+    <div>
+      <p class="caption mb-1.5">À réveiller (≥ 12 jours sans focus)</p>
+      <div class="flex flex-wrap gap-1.5">
+        {% for nm in review.neglected_muscles %}
+        <span class="chip" style="--chip: var(--muted);">{{ nm.label }}{% if nm.gap is not none %} · {{ nm.gap }} j{% endif %}</span>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card p-5 space-y-3">
+    <h2 class="card-title">{{ icon('award', 16) }} Faits marquants &amp; Corrélation</h2>
+    {% if review.prs %}
+    <div class="space-y-1.5">
+      <p class="caption">Records personnels battus cette semaine</p>
+      {% for pr in review.prs %}
+      <div class="sc-tile p-2.5 flex items-center justify-between text-xs">
+        <span class="font-medium">{{ pr.move_name }}</span>
+        <span class="sc-pr-badge num">{{ '%g'|format(pr.weight_kg) if pr.weight_kg else pr.reps }}{{ ' kg × ' ~ pr.reps if pr.weight_kg and pr.reps }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if review.meds.pct is not none %}
+    <p class="text-xs sc-tile p-3">{{ icon('pill', 13) }} Observance médicaments : <strong class="num">{{ review.meds.taken }} / {{ review.meds.planned }} prises ({{ review.meds.pct }} %)</strong></p>
+    {% endif %}
+    {% if review.top_correlation %}
+    <div class="sc-tile p-3.5 space-y-1">
+      <p class="caption">Corrélation marquante (90 j)</p>
+      <p class="text-xs font-medium">{{ review.top_correlation.summary_fr }}</p>
+    </div>
+    {% endif %}
+    {% if not review.prs and review.meds.pct is none and not review.top_correlation %}
+    <p class="text-xs" style="color: var(--muted);">Continue tes séances guidées et tags quotidiens pour enrichir ce bloc la semaine prochaine.</p>
+    {% endif %}
+  </section>
+</div>
+
+{% endblock %}

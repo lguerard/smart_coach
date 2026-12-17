@@ -14,136 +14,147 @@
 {% endmacro %}
 
 {% set total_today = doses | length %}
-<section class="card p-5 meds-hero">
+{% set pct_today = (100 * done_today / total_today) | round if total_today else 0 %}
+<section class="card p-6">
   <div class="flex flex-wrap items-center gap-5">
-    <div class="ring has-pop" tabindex="0" style="--size: 96px; --pct: {{ (100 * done_today / total_today) | round if total_today else 0 }}; --ring-color: var(--green); --ring-hole: var(--surface-1);">
-      <div class="ring-inner">
-        <span class="ring-value" style="font-size: 1.5rem;">{{ done_today }}<span style="font-size: 0.9rem; color: var(--muted);">/{{ total_today }}</span></span>
-        <span class="ring-label">aujourd'hui</span>
-      </div>
-      <span class="pop left" role="tooltip" style="bottom: auto; top: calc(100% + 8px);">Prises notées aujourd'hui (prises ou sautées exprès) sur celles prévues.</span>
+    <div class="has-pop shrink-0" tabindex="0">
+      {{ dial_svg(pct_today, done_today ~ '/' ~ total_today, "aujourd'hui", '--good', 108) }}
+      <span class="pop left" role="tooltip">Prises notées aujourd'hui (prises ou sautées exprès) sur celles prévues.</span>
     </div>
-    <div class="min-w-0 flex-1" style="flex-basis: 13rem;">
-      <h1 class="card-title text-base">{{ icon('pill', 18) }} Médicaments et compléments</h1>
-      <div class="flex flex-wrap gap-2 mt-2">
-        {% if adherence is not none %}<span class="chip" style="--chip: var(--green); font-size: 0.78rem; padding: 0.25rem 0.65rem;">{{ icon('check', 12) }} <span class="num">{{ adherence }} %</span> pris sur 7 jours</span>{% endif %}
-        {% if meds_streak %}<span class="chip" style="--chip: var(--orange); font-size: 0.78rem; padding: 0.25rem 0.65rem;">{{ icon('flame', 12) }} <span class="num">{{ meds_streak }}</span> jour{{ 's' if meds_streak > 1 }} sans oubli</span>{% endif %}
+    <div class="min-w-0 flex-1" style="flex-basis: 14rem;">
+      <h1 class="card-title text-base">{{ icon('pill', 18) }} Médicaments &amp; compléments</h1>
+      <div class="flex flex-wrap gap-2 mt-2.5">
+        {% if adherence is not none %}
+        <span class="chip" style="--chip: var(--green); font-size: 0.78rem; padding: 0.28rem 0.72rem;">
+          {{ icon('check', 12) }} <span class="num font-semibold">{{ adherence }} %</span> d'adhérence (7 j)
+        </span>
+        {% endif %}
+        {% if meds_streak %}
+        <span class="chip" style="--chip: var(--orange); font-size: 0.78rem; padding: 0.28rem 0.72rem;">
+          {{ icon('flame', 12) }} <span class="num font-semibold">{{ meds_streak }}</span> jour{{ 's' if meds_streak > 1 }} sans oubli
+        </span>
+        {% endif %}
       </div>
-      <p class="text-xs mt-2" style="color: var(--text-secondary);">
-        À chaque heure de prise, une notification avec « Pris » et « Sauter » ; elle revient
-        à l'intervalle choisi tant que tu n'as pas répondu (8 rappels au plus). Le coach ne
-        dit jamais quoi prendre ni combien : la liste est la tienne, telle que ton médecin
-        ou ton pharmacien l'a fixée.
+      <p class="text-xs mt-2.5" style="color: var(--text-secondary);">
+        Notifications avec « Pris » et « Sauter » à l'heure prévue (8 rappels max par prise). Ta liste reste strictement telle que fixée avec ton médecin ou pharmacien.
       </p>
     </div>
   </div>
   {% if note %}<p class="text-sm mt-3" style="color: var(--accent-text);">{{ note }}</p>{% endif %}
 </section>
 
-<section class="card p-4">
-  <h2 class="card-title mb-2">{{ icon('timer', 16) }} Aujourd'hui</h2>
-  {% if not doses %}
-  <p class="text-sm" style="color: var(--muted);">Rien à prendre aujourd'hui.</p>
-  {% else %}
-  <ol class="dose-list">
-    {% for d in doses %}
-    <li class="dose is-{{ d.status }}">
-      <span class="dose-time num">{{ d.slot }}</span>
-      <span class="dose-dot"></span>
-      <div class="min-w-0 flex-1">
-        <p class="text-sm font-medium truncate">{{ d.name }}{% if d.dose %} <span class="text-xs font-normal" style="color: var(--muted);">{{ d.dose }}</span>{% endif %}</p>
-        <p class="text-xs" style="color: var(--muted);">{{ {'taken': 'pris', 'skipped': 'sauté', 'due': 'à prendre maintenant', 'later': 'plus tard'}[d.status] }}</p>
-      </div>
-      <form method="post" action="/medicaments/{{ d.med_id }}/mark" class="flex gap-1.5 items-center">
-        <input type="hidden" name="slot" value="{{ d.slot }}">
-        {% if d.status in ('taken', 'skipped') %}
-        <button name="status" value="undo" class="text-xs link" style="color: var(--muted);">annuler</button>
-        {% else %}
-        <button name="status" value="taken" class="btn btn-primary btn-sm">{{ icon('check', 12) }} Pris</button>
-        <button name="status" value="skipped" class="btn btn-sm">Sauter</button>
-        {% endif %}
-      </form>
-    </li>
-    {% endfor %}
-  </ol>
-  {% endif %}
-</section>
+<div class="sc-grid-7-5">
+  <!-- Left 7 cols: Today's Dose Timeline -->
+  <section class="card p-5">
+    <h2 class="card-title mb-3">{{ icon('timer', 16) }} Programme du jour</h2>
+    {% if not doses %}
+    <p class="text-sm py-4" style="color: var(--muted);">Rien à prendre aujourd'hui.</p>
+    {% else %}
+    <ol class="dose-list">
+      {% for d in doses %}
+      <li class="dose is-{{ d.status }}">
+        <span class="dose-time num">{{ d.slot }}</span>
+        <span class="dose-dot"></span>
+        <div class="min-w-0 flex-1">
+          <p class="text-sm font-medium truncate">{{ d.name }}{% if d.dose %} <span class="text-xs font-normal" style="color: var(--muted);">{{ d.dose }}</span>{% endif %}</p>
+          <p class="text-xs" style="color: var(--muted);">{{ {'taken': 'pris', 'skipped': 'sauté', 'due': 'à prendre maintenant', 'later': 'plus tard'}[d.status] }}</p>
+        </div>
+        <form method="post" action="/medicaments/{{ d.med_id }}/mark" class="flex gap-1.5 items-center">
+          <input type="hidden" name="slot" value="{{ d.slot }}">
+          {% if d.status in ('taken', 'skipped') %}
+          <button name="status" value="undo" class="text-xs link" style="color: var(--muted);">annuler</button>
+          {% else %}
+          <button name="status" value="taken" class="btn btn-primary btn-sm">{{ icon('check', 12) }} Pris</button>
+          <button name="status" value="skipped" class="btn btn-sm">Sauter</button>
+          {% endif %}
+        </form>
+      </li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+  </section>
 
-{% for m in items %}
-{% set w = week.get(m.id) %}
-<details class="card p-4">
-  <summary class="cursor-pointer flex flex-wrap items-center justify-between gap-2 list-none">
-    <span class="text-sm font-medium {{ '' if m.active else 'line-through' }}" style="{{ '' if m.active else 'color: var(--muted);' }}">
-      {{ m.name }}{% if m.dose %} <span class="text-xs font-normal" style="color: var(--muted);">· {{ m.dose }}</span>{% endif %}
-    </span>
-    <span class="text-xs num flex items-center gap-2" style="color: var(--muted);">
-      <span>{{ m.times | join(', ') }}{% if m.weekdays != '0123456' %} · {% for d in m.weekdays %}{{ days_fr[d|int][:2] }}{{ ' ' if not loop.last }}{% endfor %}{% endif %}{% if not m.active %} · en pause{% endif %}</span>
-      {% if dots.get(m.id) %}
-      <span class="week-dots has-pop" tabindex="0" aria-label="7 derniers jours">
-        {% for d in dots[m.id] %}<span class="wd is-{{ d.state }}" title="{{ d.day }} {{ d.num }}"></span>{% endfor %}
-        <span class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">
-          <strong>7 derniers jours</strong>{% if w and w.planned %} : {{ w.taken }}/{{ w.planned }} pris{% endif %}<br>
-          {% for d in dots[m.id] %}{{ d.day }} {{ d.num }} : {{ {'taken': 'pris', 'skipped': 'sauté exprès', 'missed': 'oublié', 'off': 'rien de prévu'}[d.state] }}<br>{% endfor %}
+  <!-- Right 5 cols: Configured Items & 7d Adherence Dots -->
+  <div class="space-y-3">
+    {% for m in items %}
+    {% set w = week.get(m.id) %}
+    <details class="card p-4 fold">
+      <summary class="cursor-pointer flex flex-wrap items-center justify-between gap-2 list-none">
+        <span class="text-sm font-medium {{ '' if m.active else 'line-through' }}" style="{{ '' if m.active else 'color: var(--muted);' }}">
+          {{ m.name }}{% if m.dose %} <span class="text-xs font-normal" style="color: var(--muted);">· {{ m.dose }}</span>{% endif %}
         </span>
-      </span>
-      {% endif %}
-    </span>
-  </summary>
-  <form method="post" action="/medicaments/save" class="grid gap-2 mt-3">
-    <input type="hidden" name="id" value="{{ m.id }}">
-    <div class="grid grid-cols-2 gap-2">
-      <label class="text-xs grid gap-1 min-w-0">Nom
-        <input name="name" value="{{ m.name }}" required maxlength="60" class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border); background: var(--surface-1);">
-      </label>
-      <label class="text-xs grid gap-1 min-w-0">Dose (texte libre)
-        <input name="dose" value="{{ m.dose }}" maxlength="60" class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border); background: var(--surface-1);">
-      </label>
-      <label class="text-xs grid gap-1 min-w-0">Heures (ex. 8:00, 20:00)
-        <input name="times" value="{{ m.times | join(', ') }}" required class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm num" style="border-color: var(--border); background: var(--surface-1);">
-      </label>
-      <label class="text-xs grid gap-1 min-w-0">Rappel toutes les (min)
-        <input name="repeat_min" type="number" min="5" max="240" value="{{ m.repeat_min }}" class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm num" style="border-color: var(--border); background: var(--surface-1);">
-      </label>
-    </div>
-    {{ day_boxes(m.weekdays) }}
-    <label class="text-xs grid gap-1">Note
-      <input name="notes" value="{{ m.notes }}" maxlength="200" class="w-full rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border); background: var(--surface-1);">
-    </label>
-    <label class="flex items-center gap-2 text-sm">
-      <input type="checkbox" name="active" value="1" {{ 'checked' if m.active }}> Rappels actifs
-    </label>
-    <div class="flex flex-wrap gap-2">
-      <button class="btn btn-primary btn-sm">Enregistrer</button>
-    </div>
-  </form>
-  <form method="post" action="/medicaments/{{ m.id }}/delete" class="mt-2" onsubmit="return confirm('Supprimer {{ m.name }} et son historique ?');">
-    <button class="btn btn-sm" style="color: var(--critical);">Supprimer</button>
-  </form>
-</details>
-{% endfor %}
+        <span class="text-xs num flex items-center gap-2" style="color: var(--muted);">
+          <span>{{ m.times | join(', ') }}{% if m.weekdays != '0123456' %} · {% for d in m.weekdays %}{{ days_fr[d|int][:2] }}{{ ' ' if not loop.last }}{% endfor %}{% endif %}{% if not m.active %} · pause{% endif %}</span>
+          {% if dots.get(m.id) %}
+          <span class="week-dots has-pop" tabindex="0" aria-label="7 derniers jours">
+            {% for d in dots[m.id] %}<span class="wd is-{{ d.state }}" title="{{ d.day }} {{ d.num }}"></span>{% endfor %}
+            <span class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">
+              <strong>7 derniers jours</strong>{% if w and w.planned %} : {{ w.taken }}/{{ w.planned }} pris{% endif %}<br>
+              {% for d in dots[m.id] %}{{ d.day }} {{ d.num }} : {{ {'taken': 'pris', 'skipped': 'sauté exprès', 'missed': 'oublié', 'off': 'repos'}[d.state] }}<br>{% endfor %}
+            </span>
+          </span>
+          {% endif %}
+        </span>
+      </summary>
+      <form method="post" action="/medicaments/save" class="grid gap-2.5 mt-3">
+        <input type="hidden" name="id" value="{{ m.id }}">
+        <div class="grid grid-cols-2 gap-2">
+          <label class="text-xs grid gap-1 min-w-0">Nom
+            <input name="name" value="{{ m.name }}" required maxlength="60" class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm" style="border-color: var(--border);">
+          </label>
+          <label class="text-xs grid gap-1 min-w-0">Dose
+            <input name="dose" value="{{ m.dose }}" maxlength="60" class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm" style="border-color: var(--border);">
+          </label>
+          <label class="text-xs grid gap-1 min-w-0">Heures (ex. 8:00, 20:00)
+            <input name="times" value="{{ m.times | join(', ') }}" required class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm num" style="border-color: var(--border);">
+          </label>
+          <label class="text-xs grid gap-1 min-w-0">Rappel (min)
+            <input name="repeat_min" type="number" min="5" max="240" value="{{ m.repeat_min }}" class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm num" style="border-color: var(--border);">
+          </label>
+        </div>
+        {{ day_boxes(m.weekdays) }}
+        <label class="text-xs grid gap-1">Note
+          <input name="notes" value="{{ m.notes }}" maxlength="200" class="w-full rounded-xl border px-2.5 py-1.5 text-sm" style="border-color: var(--border);">
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="active" value="1" {{ 'checked' if m.active }}> Rappels actifs
+        </label>
+        <div class="flex flex-wrap gap-2">
+          <button class="btn btn-primary btn-sm">Enregistrer</button>
+        </div>
+      </form>
+      <form method="post" action="/medicaments/{{ m.id }}/delete" class="mt-2" onsubmit="return confirm('Supprimer {{ m.name }} et son historique ?');">
+        <button class="btn btn-sm" style="color: var(--critical);">Supprimer</button>
+      </form>
+    </details>
+    {% endfor %}
 
-<details class="card p-4" {{ 'open' if not items }}>
-  <summary class="cursor-pointer card-title list-none">{{ icon('pill', 16) }} Ajouter un médicament ou un complément</summary>
-  <form method="post" action="/medicaments/save" class="grid gap-2 mt-3">
-    <div class="grid grid-cols-2 gap-2">
-      <label class="text-xs grid gap-1 min-w-0">Nom
-        <input name="name" required maxlength="60" placeholder="Magnésium" class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border); background: var(--surface-1);">
-      </label>
-      <label class="text-xs grid gap-1 min-w-0">Dose (texte libre)
-        <input name="dose" maxlength="60" placeholder="1 gélule" class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border); background: var(--surface-1);">
-      </label>
-      <label class="text-xs grid gap-1 min-w-0">Heures (ex. 8:00, 20:00)
-        <input name="times" required placeholder="20:00" class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm num" style="border-color: var(--border); background: var(--surface-1);">
-      </label>
-      <label class="text-xs grid gap-1 min-w-0">Rappel toutes les (min)
-        <input name="repeat_min" type="number" min="5" max="240" value="15" class="w-full min-w-0 rounded-lg border px-2 py-1.5 text-sm num" style="border-color: var(--border); background: var(--surface-1);">
-      </label>
-    </div>
-    {{ day_boxes('0123456') }}
-    <label class="text-xs grid gap-1">Note
-      <input name="notes" maxlength="200" placeholder="au dîner" class="w-full rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border); background: var(--surface-1);">
-    </label>
-    <button class="btn btn-primary btn-sm">Ajouter</button>
-  </form>
-</details>
+    <details class="card p-4 fold" {{ 'open' if not items }}>
+      <summary class="cursor-pointer card-title list-none">{{ icon('plus', 16) }} Ajouter un médicament ou complément
+        <span class="fold-chevron ml-auto">{{ icon('chevron-down', 14) }}</span>
+      </summary>
+      <form method="post" action="/medicaments/save" class="grid gap-2.5 mt-3">
+        <div class="grid grid-cols-2 gap-2">
+          <label class="text-xs grid gap-1 min-w-0">Nom
+            <input name="name" required maxlength="60" placeholder="Magnésium" class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm" style="border-color: var(--border);">
+          </label>
+          <label class="text-xs grid gap-1 min-w-0">Dose
+            <input name="dose" maxlength="60" placeholder="1 gélule" class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm" style="border-color: var(--border);">
+          </label>
+          <label class="text-xs grid gap-1 min-w-0">Heures (ex. 8:00, 20:00)
+            <input name="times" required placeholder="20:00" class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm num" style="border-color: var(--border);">
+          </label>
+          <label class="text-xs grid gap-1 min-w-0">Rappel (min)
+            <input name="repeat_min" type="number" min="5" max="240" value="15" class="w-full min-w-0 rounded-xl border px-2.5 py-1.5 text-sm num" style="border-color: var(--border);">
+          </label>
+        </div>
+        {{ day_boxes('0123456') }}
+        <label class="text-xs grid gap-1">Note
+          <input name="notes" maxlength="200" placeholder="au dîner" class="w-full rounded-xl border px-2.5 py-1.5 text-sm" style="border-color: var(--border);">
+        </label>
+        <button class="btn btn-primary btn-sm">Ajouter</button>
+      </form>
+    </details>
+  </div>
+</div>
 {% endblock %}

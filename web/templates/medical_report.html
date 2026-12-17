@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Rapport médical ({{ days }} j) - Smart Coach{% endblock %}
+{% block content %}
+
+<section class="card p-6">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <p class="caption">Synthèse santé · Document confidentiel</p>
+      <h1 class="welcome-title mt-1">Bilan clinique sur {{ days }} jours</h1>
+      <p class="text-sm mt-1" style="color: var(--text-secondary);">
+        Période du <strong>{{ start[8:10] }}/{{ start[5:7] }}/{{ start[:4] }}</strong> au <strong>{{ today[8:10] }}/{{ today[5:7] }}/{{ today[:4] }}</strong>
+        {% if age or height_cm or sex %} · Profil : {% if sex %}{{ sex }}{% endif %}{% if age %}, {{ age }} ans{% endif %}{% if height_cm %}, {{ height_cm }} cm{% endif %}{% endif %}
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 no-print">
+      <div class="seg" role="group" aria-label="Période">
+        <a href="/rapport-medical?days=30" aria-current="{{ 'true' if days == 30 else 'false' }}">30 jours</a>
+        <a href="/rapport-medical?days=90" aria-current="{{ 'true' if days == 90 else 'false' }}">90 jours</a>
+      </div>
+      <button type="button" onclick="window.print()" class="btn btn-primary btn-sm">
+        {{ icon('printer', 14) }} Imprimer / PDF
+      </button>
+    </div>
+  </div>
+</section>
+
+<!-- Cardiorespiratory, Sleep & Anthropometry Summary -->
+<div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+  <div class="card p-4 space-y-2">
+    <p class="caption">Fréquence cardiaque repos</p>
+    <p class="metric-value num">{{ rhr_avg if rhr_avg is not none else '–' }}<span class="metric-unit">{% if rhr_avg is not none %}bpm{% endif %}</span></p>
+    {% if rhr_min is not none %}<p class="text-xs num" style="color: var(--muted);">min {{ rhr_min }} · max {{ rhr_max }} bpm</p>{% endif %}
+    {{ sparkline(rhr_series) }}
+  </div>
+
+  <div class="card p-4 space-y-2">
+    <p class="caption">Variabilité cardiaque (VFC)</p>
+    <p class="metric-value num">{{ hrv_avg if hrv_avg is not none else '–' }}<span class="metric-unit">{% if hrv_avg is not none %}ms{% endif %}</span></p>
+    <p class="text-xs" style="color: var(--muted);">Moyenne nocturne Garmin</p>
+    {{ sparkline(hrv_series) }}
+  </div>
+
+  <div class="card p-4 space-y-2">
+    <p class="caption">Sommeil</p>
+    <p class="metric-value num">{{ sleep_avg_h if sleep_avg_h is not none else '–' }}<span class="metric-unit">{% if sleep_avg_h is not none %}h/nuit{% endif %}</span></p>
+    <p class="text-xs num" style="color: var(--muted);">Score moyen : {{ sleep_avg_score if sleep_avg_score is not none else '–' }}/100</p>
+  </div>
+
+  <div class="card p-4 space-y-2">
+    <p class="caption">Poids &amp; Tour de taille</p>
+    <p class="metric-value num">{{ weight_end if weight_end is not none else '–' }}<span class="metric-unit">{% if weight_end is not none %}kg{% endif %}</span></p>
+    <p class="text-xs num" style="color: var(--muted);">
+      {% if weight_start is not none %}Début période : {{ weight_start }} kg{% endif %}
+      {% if waist_trend and waist_trend.current is defined %} · Taille {{ waist_trend.current }} cm{% endif %}
+    </p>
+    {{ sparkline(weight_series) }}
+  </div>
+</div>
+
+<!-- Medication Adherence Table -->
+<section class="card p-5 space-y-3">
+  <h2 class="card-title">{{ icon('pill', 16) }} Observance des traitements &amp; compléments</h2>
+  {% if med_rows %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-left text-xs" style="color: var(--muted); border-bottom: 1px solid var(--border);">
+          <th class="py-2 pr-3">Traitement</th>
+          <th class="py-2 pr-3">Posologie</th>
+          <th class="py-2 pr-3 num">Pris</th>
+          <th class="py-2 pr-3 num">Sautés</th>
+          <th class="py-2 num">Observance</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y" style="border-color: var(--border);">
+        {% for m in med_rows %}
+        <tr style="border-color: var(--border);">
+          <td class="py-2 pr-3 font-medium">{{ m.name }}</td>
+          <td class="py-2 pr-3 text-xs" style="color: var(--text-secondary);">{{ m.dose or '–' }}</td>
+          <td class="py-2 pr-3 num">{{ m.taken }} / {{ m.planned }}</td>
+          <td class="py-2 pr-3 num" style="color: var(--muted);">{{ m.skipped }}</td>
+          <td class="py-2 num font-semibold" style="color: var(--{{ 'good' if (m.pct or 0) >= 85 else 'warning' }});">{{ m.pct ~ ' %' if m.pct is not none else '–' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-xs" style="color: var(--muted);">Aucun traitement déclaré dans le suivi.</p>
+  {% endif %}
+</section>
+
+<div class="sc-grid-2">
+  <section class="card p-5 space-y-2.5">
+    <h2 class="card-title">{{ icon('activity', 16) }} Activité physique sur {{ days }} j</h2>
+    <ul class="text-sm space-y-1.5">
+      <li>Séances enregistrées : <strong class="num">{{ period_stats.sessions or 0 }}</strong> ({{ period_stats.active_min or 0 }} min au total)</li>
+      <li>Minutes d'intensité : <strong class="num">{{ period_stats.intensity_min or 0 }} min</strong></li>
+      <li>Moyenne de pas : <strong class="num">{{ period_stats.steps_avg or '–' }} / j</strong></li>
+      {% if period_stats.distance_km %}<li>Distance totale : <strong class="num">{{ period_stats.distance_km }} km</strong></li>{% endif %}
+    </ul>
+  </section>
+
+  <section class="card p-5 space-y-2.5">
+    <h2 class="card-title">{{ icon('bandage', 16) }} Zones sensibles &amp; contexte noté</h2>
+    {% if active_injuries %}
+    <ul class="text-xs space-y-1">
+      {% for inj in active_injuries %}
+      <li><strong>{{ inj.label }}</strong> (jusqu'au {{ inj.end_date }}){% if inj.note %} : {{ inj.note }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-xs" style="color: var(--muted);">Aucune gêne articulaire ou musculaire active signalée.</p>
+    {% endif %}
+    {% if top_tags %}
+    <div class="pt-2">
+      <p class="caption mb-1">Tags de contexte relevés</p>
+      <div class="flex flex-wrap gap-1.5">
+        {% for t in top_tags %}
+        <span class="chip" style="--chip: var(--muted);">{{ t.label }} <span class="num">{{ t.count }} j</span></span>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+<p class="text-[11px] text-center" style="color: var(--muted);">
+  Données issues de capteurs personnels (Garmin Connect &amp; Health Connect) et déclarations utilisateur — document informatif généré localement le {{ today_label }}.
+</p>
+
+{% endblock %}

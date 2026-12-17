@@ -1,261 +1,205 @@
 {% extends "base.html" %}
-{% block title %}Tendances - Smart Coach{% endblock %}
+{% block title %}Biométrie - Smart Coach{% endblock %}
 {% block content %}
 
-{% if calibration %}
-<div class="card p-4">
-  <h2 class="text-sm font-semibold">Tes seuils, tes chiffres</h2>
-  <p class="text-xs mt-1" style="color: var(--muted);">
-    Les seuils du coach sont les memes pour tout le monde. Voici a quelle
-    frequence tu les franchis reellement, sur 90 jours.
-  </p>
-  {% for c in calibration %}
-  <div class="mt-3">
-    <div class="flex items-center justify-between text-xs">
-      <span>{{ c.label }}</span>
-      <span style="color: var(--muted);">
-        mediane {{ c.median }}{{ c.unit }} · seuil {{ c.threshold }}{{ c.unit }} ·
-        franchi {{ c.share }} % ({{ c.days }} j)
-      </span>
+<!-- 2-Col Clean Grid of the 6 Core 30-Day Biometric Charts (all #anchors preserved) -->
+<div class="sc-grid-2">
+  <section class="card p-5 jump" id="pas">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <h2 class="card-title">{{ icon('footprints', 16) }} Pas — 30 jours</h2>
+      {% if step_goal %}<span class="text-xs num" style="color: var(--muted);">cible {{ step_goal }} / j</span>{% endif %}
     </div>
-    <div class="mt-1 rounded-full overflow-hidden" style="height: 5px; background: var(--grid);">
-      <div class="h-full rounded-full" style="width: {{ c.share }}%; background: {{ 'var(--yellow)' if c.note else 'var(--green)' }};"></div>
+    <div style="height: 205px;"><canvas id="stepsChart"></canvas></div>
+  </section>
+
+  <section class="card p-5 jump" id="hydratation">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <h2 class="card-title">{{ icon('droplet', 16) }} Hydratation — 30 jours</h2>
+      {% if water_target %}<span class="text-xs num" style="color: var(--muted);">cible {{ '%.1f'|format(water_target) }} L</span>{% endif %}
     </div>
-    {% if c.note %}
-    <p class="text-xs mt-1" style="color: var(--yellow);">{{ c.note }}</p>
-    {% endif %}
-  </div>
-  {% endfor %}
-  <p class="text-xs mt-3" style="color: var(--muted);">
-    Rien n'est ajuste automatiquement : deplacer les seuils en douce
-    rendrait illisible tout l'historique. Les constantes se changent dans
-    training.py, en connaissance de cause.
-  </p>
+    <div style="height: 205px;"><canvas id="waterChart"></canvas></div>
+  </section>
+
+  <section class="card p-5 jump" id="fc-repos">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <h2 class="card-title">{{ icon('heart-pulse', 16) }} FC repos — 30 jours</h2>
+      {% if rhr_baseline %}<span class="text-xs num" style="color: var(--muted);">base {{ rhr_baseline }} bpm</span>{% endif %}
+    </div>
+    <div style="height: 205px;"><canvas id="rhrChart"></canvas></div>
+  </section>
+
+  <section class="card p-5 jump" id="recuperation">
+    <h2 class="card-title mb-1">{{ icon('zap', 16) }} VFC &amp; Préparation — 30 jours</h2>
+    <p class="text-xs mb-3" style="color: var(--muted);">Variabilité cardiaque (ms) et score de préparation Garmin (0-100).</p>
+    <div style="height: 195px;"><canvas id="recoveryChart"></canvas></div>
+  </section>
+
+  <section class="card p-5 jump" id="sommeil">
+    <h2 class="card-title mb-1">{{ icon('moon', 16) }} Score de sommeil — 30 jours</h2>
+    <p class="text-xs mb-3" style="color: var(--muted);">Courbe montre vs ressenti du matin (bien / normal / mal).</p>
+    <div style="height: 195px;"><canvas id="sleepChart"></canvas></div>
+  </section>
+
+  <section class="card p-5 jump" id="stress">
+    <h2 class="card-title mb-1">{{ icon('gauge', 16) }} Stress &amp; Body Battery — 30 jours</h2>
+    <p class="text-xs mb-3" style="color: var(--muted);">Énergie rechargée / dépensée + courbe de stress moyen.</p>
+    <div style="height: 195px;"><canvas id="stressChart"></canvas></div>
+  </section>
 </div>
+
+{% if calibration %}
+<details class="card p-5 fold">
+  <summary class="card-title cursor-pointer list-none">
+    {{ icon('sliders', 16) }} Calibration de tes seuils (90 jours)
+    <span class="fold-chevron ml-auto">{{ icon('chevron-down', 14) }}</span>
+  </summary>
+  <p class="text-xs mt-2" style="color: var(--muted);">
+    Fréquence réelle à laquelle tu franchis les seuils du coach sur 90 jours (rien n'est modifié automatiquement).
+  </p>
+  <div class="grid sm:grid-cols-2 gap-3 mt-3">
+    {% for c in calibration %}
+    <div class="sc-tile p-3">
+      <div class="flex items-center justify-between text-xs">
+        <span class="font-medium">{{ c.label }}</span>
+        <span class="num" style="color: var(--muted);">méd. {{ c.median }}{{ c.unit }} · seuil {{ c.threshold }}{{ c.unit }} · {{ c.share }} %</span>
+      </div>
+      <div class="mt-1.5 meter-track" style="height: 5px;">
+        <div class="meter-fill" style="width: {{ c.share }}%; background: {{ 'var(--warning)' if c.note else 'var(--good)' }};"></div>
+      </div>
+      {% if c.note %}<p class="text-xs mt-1.5" style="color: var(--warning);">{{ c.note }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</details>
 {% endif %}
 
-<div class="card p-4 jump" id="pas">
-  <h2 class="font-semibold text-sm mb-3">Pas -- 30 jours</h2>
-  <div style="height: 200px;"><canvas id="stepsChart"></canvas></div>
-</div>
-
-<div class="card p-4 jump" id="fc-repos">
-  <h2 class="font-semibold text-sm mb-3">FC repos -- 30 jours</h2>
-  <div style="height: 200px;"><canvas id="rhrChart"></canvas></div>
-</div>
-
-<div class="card p-4 jump" id="sommeil">
-  <h2 class="font-semibold text-sm mb-1">Score de sommeil -- 30 jours</h2>
-  <p class="text-xs mb-3" style="color: var(--muted);">
-    La ligne : le score de la montre. Les points : ce que tu as dit le
-    matin (bien / moyen / mal) -- c'est lui que le coach écoute.
-  </p>
-  <div style="height: 200px;"><canvas id="sleepChart"></canvas></div>
-</div>
-
-<div class="card p-4 jump" id="recuperation">
-  <h2 class="font-semibold text-sm mb-1">Recuperation Garmin -- 30 jours</h2>
-  <p class="text-xs mb-3" style="color: var(--muted);">
-    VFC (variabilite de la frequence cardiaque, en ms) et score de
-    preparation Garmin (0-100) -- absents avant la synchro Garmin.
-  </p>
-  <div style="height: 200px;"><canvas id="recoveryChart"></canvas></div>
-</div>
-
-<div class="card p-4 jump" id="hydratation">
-  <h2 class="font-semibold text-sm mb-1">Hydratation -- 30 jours</h2>
-  <p class="text-xs mb-3" style="color: var(--muted);">En litres ; la ligne pointillée : ton objectif.</p>
-  <div style="height: 200px;"><canvas id="waterChart"></canvas></div>
-</div>
-
-<div class="card p-4 jump" id="stress">
-  <h2 class="font-semibold text-sm mb-1">Stress et Body Battery -- 30 jours</h2>
-  <p class="text-xs mb-3" style="color: var(--muted);">
-    Barres : l'énergie rechargée (au-dessus) et dépensée (en dessous) chaque jour.
-    Ligne : le stress moyen (0-25 repos, 26-50 bas, 51-75 moyen, 76+ élevé).
-  </p>
-  <div style="height: 220px;"><canvas id="stressChart"></canvas></div>
-</div>
-
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-3">Progression des niveaux</h2>
-  <div style="height: 220px;"><canvas id="levelChart"></canvas></div>
-</div>
-
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-1">Charge d'entrainement -- 30 jours</h2>
-  <p class="text-xs mb-3" style="color: var(--muted);">
-    Forme (CTL, 42j) et fatigue (ATL, 7j), calculees depuis la duree
-    des seances x niveau prescrit ce jour-la ; un RPE logue releve le
-    poids d'un effort non planifie (sortie velo...).
-  </p>
-  {% if latest_load %}
-  <div class="grid grid-cols-3 gap-2 mb-3">
-    <div class="stat-tile has-pop" tabindex="0"><div class="stat-value">{{ "%.0f"|format(latest_load.ctl) }}</div><div class="stat-label">Forme (CTL)</div>
-      <div class="pop left" role="tooltip">Ta charge moyenne des 42 derniers jours : ce que ton corps a l'habitude d'encaisser. Elle monte lentement quand tu t'entraînes régulièrement.</div></div>
-    <div class="stat-tile has-pop" tabindex="0"><div class="stat-value">{{ "%.0f"|format(latest_load.atl) }}</div><div class="stat-label">Fatigue (ATL)</div>
-      <div class="pop" role="tooltip">Ta charge des 7 derniers jours : elle réagit vite, à chaque grosse séance.</div></div>
-    <div class="stat-tile has-pop" tabindex="0"><div class="stat-value">{{ "%+.0f"|format(latest_load.tsb) }}</div><div class="stat-label">Forme nette (TSB)</div>
-      <div class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">Forme moins fatigue. Positif : reposé, prêt à pousser. Un peu négatif : tu progresses. Très négatif (sous −20) : risque de trop en faire.</div></div>
+<!-- Personal 90-Day Correlations Detector -->
+<section class="card p-5 space-y-3" id="correlations">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <h2 class="card-title">{{ icon('sparkles', 16) }} Corrélations personnelles ({{ correlations.days_analyzed }} jours)</h2>
+      <p class="text-xs mt-0.5" style="color: var(--muted);">
+        Tendances observées entre tes habitudes (horaire de séance, pas, protéines, hydratation, tags) et ta récupération du lendemain.
+      </p>
+    </div>
+    <a href="/bilan" class="btn btn-sm">{{ icon('bar-chart', 13) }} Bilan hebdo</a>
   </div>
+  {% if correlations and correlations.insights %}
+  <div class="grid sm:grid-cols-2 gap-2.5">
+    {% for ins in correlations.insights %}
+    <div class="sc-tile p-3.5 space-y-1">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-semibold">{{ ins.factor_label }} → {{ ins.outcome_label }}</span>
+        <span class="badge num" style="--badge: var(--{{ ins.tone }});">{{ '%+.0f'|format(ins.pct_delta) }} %</span>
+      </div>
+      <p class="text-xs" style="color: var(--text-secondary);">
+        Avec : <strong class="num">{{ ins.with_avg }} {{ ins.unit }}</strong> · Sans : <span class="num">{{ ins.without_avg }} {{ ins.unit }}</span>
+        <span style="color: var(--muted);">({{ ins.n_with }} j vs {{ ins.n_without }} j)</span>
+      </p>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-xs py-2" style="color: var(--muted);">
+    Pas encore assez de jours contrastés ({{ correlations.days_with_data if correlations else 0 }} j observés). Continue de noter tes tags du jour sur l'accueil : dès qu'une habitude ressort sur 4+ jours, elle apparaîtra ici.
+  </p>
   {% endif %}
-  <div style="height: 200px;"><canvas id="loadChart"></canvas></div>
-  <div style="height: 120px; margin-top: 0.75rem;"><canvas id="tsbChart"></canvas></div>
-</div>
+</section>
 
 {% endblock %}
 
 {% block scripts %}
 <script>
-const css = getComputedStyle(document.documentElement);
-const grid = css.getPropertyValue('--grid');
-const muted = css.getPropertyValue('--muted');
-const [c1, c2, c3, c4] = window.CHART_COLORS;
-const dates = {{ dates|tojson }};
+(() => {
+  const css = getComputedStyle(document.documentElement);
+  const grid = css.getPropertyValue('--grid').trim();
+  const muted = css.getPropertyValue('--muted').trim();
+  const [c1, c2, c3] = window.CHART_COLORS;
+  const dates = {{ dates|tojson }};
 
-new Chart(document.getElementById('stepsChart'), {
-  type: 'bar',
-  data: { labels: dates, datasets: [
-    { data: {{ steps_values|tojson }}, backgroundColor: c1, borderRadius: 4, maxBarThickness: 10 },
-    {% if step_goal %}
-    { type: 'line', data: dates.map(() => {{ step_goal }}), borderColor: muted,
-      borderWidth: 1, borderDash: [4,4], pointRadius: 0 },
-    {% endif %}
-  ]},
-  options: { plugins: { legend: { display: false } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid } } } },
-});
+  new Chart(document.getElementById('stepsChart'), {
+    type: 'bar',
+    data: { labels: dates, datasets: [
+      { data: {{ steps_values|tojson }}, backgroundColor: c1, borderRadius: 4, maxBarThickness: 10 },
+      {% if step_goal %}
+      { type: 'line', data: dates.map(() => {{ step_goal }}), borderColor: muted, borderWidth: 1, borderDash: [4,4], pointRadius: 0 },
+      {% endif %}
+    ]},
+    options: { plugins: { legend: { display: false } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid } } } },
+  });
 
-new Chart(document.getElementById('rhrChart'), {
-  type: 'line',
-  data: { labels: dates, datasets: [
-    { label: 'FC repos', data: {{ rhr_values|tojson }}, borderColor: c1,
-      borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true },
-    {% if rhr_baseline %}
-    { label: 'Baseline', data: dates.map(() => {{ rhr_baseline }}), borderColor: muted,
-      borderWidth: 1, borderDash: [4,4], pointRadius: 0 },
-    {% endif %}
-  ]},
-  options: { plugins: { legend: { display: !!{{ rhr_baseline|tojson }}, labels: { boxWidth: 10 } } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid } } } },
-});
+  new Chart(document.getElementById('waterChart'), {
+    type: 'bar',
+    data: { labels: dates, datasets: [
+      { label: 'Eau (L)', data: {{ water_values|tojson }}, backgroundColor: css.getPropertyValue('--blue').trim(), borderRadius: 4, maxBarThickness: 10 },
+      {% if water_target %}
+      { type: 'line', label: 'Objectif', data: dates.map(() => {{ '%.2f' % water_target }}), borderColor: muted, borderWidth: 1, borderDash: [4,4], pointRadius: 0 },
+      {% endif %}
+    ]},
+    options: { plugins: { legend: { display: false } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid }, suggestedMin: 0 } } },
+  });
 
-// What the person said, drawn as points over the watch's score.
-const sleepFelt = {{ sleep_felt|tojson }};
-const feltY = { good: 85, ok: 60, bad: 30 };
-const feltLabel = { good: 'bien dormi', ok: 'nuit normale', bad: 'mal dormi' };
-const feltColor = { good: css.getPropertyValue('--good'),
-  ok: css.getPropertyValue('--warning'), bad: css.getPropertyValue('--critical') };
-new Chart(document.getElementById('sleepChart'), {
-  type: 'line',
-  data: { labels: dates, datasets: [{
-    label: 'Montre', data: {{ sleep_values|tojson }}, borderColor: c2, borderWidth: 2,
-    pointRadius: 0, tension: 0.3, spanGaps: true,
-  }, {
-    label: 'Ton ressenti', data: sleepFelt.map(f => f ? feltY[f] : null),
-    showLine: false, pointRadius: 5, pointHoverRadius: 6,
-    pointBackgroundColor: sleepFelt.map(f => f ? feltColor[f] : 'transparent'),
-    pointBorderColor: sleepFelt.map(f => f ? feltColor[f] : 'transparent'),
-  }]},
-  options: { plugins: {
-      legend: { display: sleepFelt.some(Boolean), labels: { boxWidth: 10 } },
-      tooltip: { callbacks: { label: (ctx) => ctx.datasetIndex === 1
-        ? 'Toi : ' + feltLabel[sleepFelt[ctx.dataIndex]]
-        : 'Montre : ' + ctx.parsed.y } } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid }, suggestedMin: 0, suggestedMax: 100 } } },
-});
+  new Chart(document.getElementById('rhrChart'), {
+    type: 'line',
+    data: { labels: dates, datasets: [
+      { label: 'FC repos', data: {{ rhr_values|tojson }}, borderColor: c1, borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true },
+      {% if rhr_baseline %}
+      { label: 'Baseline', data: dates.map(() => {{ rhr_baseline }}), borderColor: muted, borderWidth: 1, borderDash: [4,4], pointRadius: 0 },
+      {% endif %}
+    ]},
+    options: { plugins: { legend: { display: !!{{ rhr_baseline|tojson }}, labels: { boxWidth: 10 } } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid } } } },
+  });
 
-new Chart(document.getElementById('recoveryChart'), {
-  type: 'line',
-  data: { labels: dates, datasets: [
-    { label: 'VFC (ms)', data: {{ hrv_values|tojson }}, borderColor: c1,
-      borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true, yAxisID: 'y' },
-    { label: 'Preparation', data: {{ readiness_values|tojson }}, borderColor: c3,
-      borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true, yAxisID: 'y1' },
-  ]},
-  options: { plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
-    scales: {
-      x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-      y: { grid: { color: grid }, position: 'left' },
-      y1: { position: 'right', grid: { display: false }, suggestedMin: 0, suggestedMax: 100 },
-    } },
-});
+  new Chart(document.getElementById('recoveryChart'), {
+    type: 'line',
+    data: { labels: dates, datasets: [
+      { label: 'VFC (ms)', data: {{ hrv_values|tojson }}, borderColor: c1, borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true, yAxisID: 'y' },
+      { label: 'Préparation', data: {{ readiness_values|tojson }}, borderColor: c3, borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true, yAxisID: 'y1' },
+    ]},
+    options: { plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
+        y: { grid: { color: grid }, position: 'left' },
+        y1: { position: 'right', grid: { display: false }, suggestedMin: 0, suggestedMax: 100 },
+      } },
+  });
 
-new Chart(document.getElementById('waterChart'), {
-  type: 'bar',
-  data: { labels: dates, datasets: [
-    { label: 'Eau (L)', data: {{ water_values|tojson }}, backgroundColor: css.getPropertyValue('--blue'), borderRadius: 4, maxBarThickness: 10 },
-    {% if water_target %}
-    { type: 'line', label: 'Objectif', data: dates.map(() => {{ '%.2f' % water_target }}), borderColor: muted,
-      borderWidth: 1, borderDash: [4,4], pointRadius: 0 },
-    {% endif %}
-  ]},
-  options: { plugins: { legend: { display: false } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid }, suggestedMin: 0 } } },
-});
+  const sleepFelt = {{ sleep_felt|tojson }};
+  const feltY = { good: 85, ok: 60, bad: 30 };
+  const feltLabel = { good: 'bien dormi', ok: 'nuit normale', bad: 'mal dormi' };
+  const feltColor = { good: css.getPropertyValue('--good').trim(), ok: css.getPropertyValue('--warning').trim(), bad: css.getPropertyValue('--critical').trim() };
+  new Chart(document.getElementById('sleepChart'), {
+    type: 'line',
+    data: { labels: dates, datasets: [{
+      label: 'Montre', data: {{ sleep_values|tojson }}, borderColor: c2, borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true,
+    }, {
+      label: 'Ton ressenti', data: sleepFelt.map(f => f ? feltY[f] : null),
+      showLine: false, pointRadius: 5, pointHoverRadius: 6,
+      pointBackgroundColor: sleepFelt.map(f => f ? feltColor[f] : 'transparent'),
+      pointBorderColor: sleepFelt.map(f => f ? feltColor[f] : 'transparent'),
+    }]},
+    options: { plugins: {
+        legend: { display: sleepFelt.some(Boolean), labels: { boxWidth: 10 } },
+        tooltip: { callbacks: { label: (ctx) => ctx.datasetIndex === 1
+          ? 'Toi : ' + feltLabel[sleepFelt[ctx.dataIndex]]
+          : 'Montre : ' + ctx.parsed.y } } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid }, suggestedMin: 0, suggestedMax: 100 } } },
+  });
 
-new Chart(document.getElementById('stressChart'), {
-  data: { labels: dates, datasets: [
-    { type: 'bar', label: 'Rechargée', data: {{ charged_values|tojson }}, yAxisID: 'y',
-      backgroundColor: css.getPropertyValue('--aqua'), borderRadius: 3, maxBarThickness: 10, stack: 'b' },
-    { type: 'bar', label: 'Dépensée', data: {{ drained_values|tojson }}, yAxisID: 'y',
-      backgroundColor: css.getPropertyValue('--orange'), borderRadius: 3, maxBarThickness: 10, stack: 'b' },
-    { type: 'line', label: 'Stress moyen', data: {{ stress_values|tojson }}, yAxisID: 'y1',
-      borderColor: css.getPropertyValue('--yellow'), borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true },
-  ]},
-  options: { plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
-    scales: { x: { stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { stacked: true, grid: { color: grid } },
-              y1: { position: 'right', grid: { display: false }, suggestedMin: 0, suggestedMax: 100 } } },
-});
-
-const levelColors = { treadmill: c1, lower_body: c2, upper_body: c3, calisthenics: c4 };
-const levelLabels = {{ session_label_fr|tojson }};
-const levelSeries = {{ level_series|tojson }};
-new Chart(document.getElementById('levelChart'), {
-  type: 'line',
-  data: {
-    labels: {{ level_labels|tojson }},
-    datasets: Object.keys(levelSeries).map(key => ({
-      label: levelLabels[key], data: levelSeries[key], borderColor: levelColors[key],
-      borderWidth: 2, pointRadius: 0, tension: 0.2, spanGaps: true,
-    })),
-  },
-  options: { plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid }, suggestedMin: 0, suggestedMax: 10 } } },
-});
-
-const good = css.getPropertyValue('--good'), critical = css.getPropertyValue('--critical');
-
-new Chart(document.getElementById('loadChart'), {
-  type: 'line',
-  data: { labels: dates, datasets: [
-    { label: 'Forme (CTL)', data: {{ ctl_values|tojson }}, borderColor: c3,
-      borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true },
-    { label: 'Fatigue (ATL)', data: {{ atl_values|tojson }}, borderColor: c4,
-      borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true },
-  ]},
-  options: { plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid } } } },
-});
-
-const tsbValues = {{ tsb_values|tojson }};
-new Chart(document.getElementById('tsbChart'), {
-  type: 'bar',
-  data: { labels: dates, datasets: [{
-    label: 'Forme nette (TSB)', data: tsbValues,
-    backgroundColor: tsbValues.map(v => v === null ? grid : (v >= 0 ? good : critical)),
-    borderRadius: 3, maxBarThickness: 10,
-  }]},
-  options: { plugins: { legend: { display: false } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid } } } },
-});
+  new Chart(document.getElementById('stressChart'), {
+    data: { labels: dates, datasets: [
+      { type: 'bar', label: 'Rechargée', data: {{ charged_values|tojson }}, yAxisID: 'y', backgroundColor: css.getPropertyValue('--aqua').trim(), borderRadius: 3, maxBarThickness: 10, stack: 'b' },
+      { type: 'bar', label: 'Dépensée', data: {{ drained_values|tojson }}, yAxisID: 'y', backgroundColor: css.getPropertyValue('--orange').trim(), borderRadius: 3, maxBarThickness: 10, stack: 'b' },
+      { type: 'line', label: 'Stress moyen', data: {{ stress_values|tojson }}, yAxisID: 'y1', borderColor: css.getPropertyValue('--yellow').trim(), borderWidth: 2, pointRadius: 0, tension: 0.3, spanGaps: true },
+    ]},
+    options: { plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
+      scales: { x: { stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 6 } },
+                y: { stacked: true, grid: { color: grid } },
+                y1: { position: 'right', grid: { display: false }, suggestedMin: 0, suggestedMax: 100 } } },
+  });
+})();
 </script>
 {% endblock %}
