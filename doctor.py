@@ -12,6 +12,7 @@ Exit code 0 when everything is fine, 1 when at least one check failed --
 so it can run from cron and only speak up when it matters.
 """
 
+import contextvars
 import datetime as dt
 import os
 import re
@@ -34,10 +35,17 @@ OK, WARN, FAIL = "ok", "warn", "fail"
 _MARK = {OK: "  ok  ", WARN: " warn ", FAIL: " FAIL "}
 
 results: list[tuple[str, str, str]] = []
+_ACTIVE_RESULTS: contextvars.ContextVar[list[tuple[str, str, str]] | None] = (
+    contextvars.ContextVar("doctor_results", default=None)
+)
 
 
 def check(name: str, level: str, detail: str = "") -> None:
-    results.append((name, level, detail))
+    target = _ACTIVE_RESULTS.get()
+    if target is not None:
+        target.append((name, level, detail))
+    else:
+        results.append((name, level, detail))
 
 
 def _age_hours(iso: str) -> float:
@@ -354,6 +362,35 @@ def check_notifications() -> None:
     ok = bool(topic) and "change-me" not in topic
     check("ntfy", OK if ok else WARN,
           "" if ok else "NTFY_TOPIC non renseigne — aucune notification")
+
+
+def run_all_checks(skip_network: bool = False) -> list[dict]:
+    """Run health diagnostics and return structured dicts for web admin UI."""
+    local: list[tuple[str, str, str]] = []
+    token = _ACTIVE_RESULTS.set(local)
+    conn = None
+    try:
+        check_disk()
+        if not skip_network:
+            check_rclone()
+        check_llm()
+        check_notifications()
+        check_modules()
+        conn = check_database()
+        if conn is not None:
+            check_ingestion(conn)
+            check_garmin_tokens(conn)
+            if not skip_network:
+                check_calendar(conn)
+            check_rclone_remote_setting(conn)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _ACTIVE_RESULTS.reset(token)
+    return [{"name": n, "level": lvl, "detail": d} for n, lvl, d in local]
 
 
 def main() -> int:

@@ -145,6 +145,10 @@ def afternoon_checkin(
     today = date or dt.datetime.now(
         metrics.local_tz(conn, user_id)
     ).date().isoformat()
+    import life_modes
+    travel = life_modes.active_travel(conn, user_id, today)
+    if travel and travel.get("mute_nudges"):
+        return
     wellness = metrics.daily_wellness(conn, user_id, today)
     targets = progress.macro_targets(conn, user_id, today)
 
@@ -219,24 +223,46 @@ def evening_checkin(
     _refresh_garmin_today(conn, user)
     if not missed_prompt(conn, user, today):
         rating_prompt(conn, user, today)
-    lines = []
-    avg_sleep = _recent_avg_sleep_hours(conn, user_id, today)
+
+    import life_modes
+    travel = life_modes.active_travel(conn, user_id, today)
+    if not (travel and travel.get("mute_nudges")):
+        lines = []
+        avg_sleep = _recent_avg_sleep_hours(conn, user_id, today)
+        if (
+            avg_sleep is not None
+            and avg_sleep < metrics.SLEEP_TARGET_HOURS - SLEEP_DEBT_HOURS_ALERT
+        ):
+            debt = round(metrics.SLEEP_TARGET_HOURS - avg_sleep, 1)
+            lines.append(
+                f"Dette de sommeil ~{debt}h sur les {SLEEP_DEBT_WINDOW_DAYS} "
+                "derniers jours -- couche-toi tot ce soir."
+                if language == "fr" else
+                f"~{debt}h sleep debt over the last {SLEEP_DEBT_WINDOW_DAYS} "
+                "days -- get to bed early tonight."
+            )
+        lines += _food_diary_lines(conn, user_id, today)
+        if lines:
+            sent_log.send(conn, user_id, "evening", "\n".join(lines),
+                          topic=ntfy_topic)
+
+    # Sunday evening weekly review summary (once per Sunday when enabled)
     if (
-        avg_sleep is not None
-        and avg_sleep < metrics.SLEEP_TARGET_HOURS - SLEEP_DEBT_HOURS_ALERT
+        dt.date.fromisoformat(today).weekday() == 6
+        and db.get_setting(conn, user_id, "sunday_review_push") != "0"
     ):
-        debt = round(metrics.SLEEP_TARGET_HOURS - avg_sleep, 1)
-        lines.append(
-            f"Dette de sommeil ~{debt}h sur les {SLEEP_DEBT_WINDOW_DAYS} "
-            "derniers jours -- couche-toi tot ce soir."
-            if language == "fr" else
-            f"~{debt}h sleep debt over the last {SLEEP_DEBT_WINDOW_DAYS} "
-            "days -- get to bed early tonight."
-        )
-    lines += _food_diary_lines(conn, user_id, today)
-    if lines:
-        sent_log.send(conn, user_id, "evening", "\n".join(lines),
-                      topic=ntfy_topic)
+        already = conn.execute(
+            "SELECT 1 FROM sent_messages WHERE user_id = ? AND local_date = ? "
+            "AND kind = 'weekly_review' LIMIT 1",
+            (user_id, today),
+        ).fetchone()
+        if not already:
+            import weekly_review
+
+            rev = weekly_review.build_review(conn, user_id, today)
+            msg = weekly_review.format_push_message(rev, language)
+            sent_log.send(conn, user_id, "weekly_review", msg,
+                          title="Smart Coach · Bilan", topic=ntfy_topic)
 
 
 def _food_diary_lines(

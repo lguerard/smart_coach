@@ -20,6 +20,7 @@ KINDS_FR = {
     "achievement": "Succès", "sleep": "Question du matin",
     "afternoon": "Point de 16 h", "evening": "Soir", "rating": "Note de séance",
     "progress": "Plus lourd ou plus long", "missed": "Séance non faite", "med": "Médicament", "error": "Erreur",
+    "weekly_review": "Bilan de la semaine",
 }
 
 
