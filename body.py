@@ -493,22 +493,23 @@ def _prompt(pose: str, context: dict, previous: Optional[dict]) -> str:
 
 
 def _analyze_claude_cli(
-    jpeg: bytes, prompt: str, schema: dict | None = None,
+    jpeg: Optional[bytes], prompt: str, schema: dict | None = None,
     model: str | None = None, effort: str = "high",
 ) -> dict:
-    """Ask Claude through the CLI: image in stream-json, JSON out.
+    """Ask Claude through the CLI: image (optional) + text in stream-json, JSON out.
 
-    No tools at all (``--tools ""``): the model only looks at the image
+    No tools at all (``--tools ""``): the model only looks at the input
     it is given, it cannot read files or run anything.
     """
     claude = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
-    message = {"type": "user", "message": {"role": "user", "content": [
-        {"type": "image", "source": {
+    parts = []
+    if jpeg is not None:
+        parts.append({"type": "image", "source": {
             "type": "base64", "media_type": "image/jpeg",
             "data": base64.standard_b64encode(jpeg).decode(),
-        }},
-        {"type": "text", "text": prompt},
-    ]}}
+        }})
+    parts.append({"type": "text", "text": prompt})
+    message = {"type": "user", "message": {"role": "user", "content": parts}}
     result = subprocess.run(
         [claude, "-p", "--input-format", "stream-json",
          "--output-format", "stream-json", "--verbose", "--tools", "",
@@ -535,7 +536,7 @@ def _analyze_claude_cli(
 
 
 def _analyze_anthropic_api(
-    jpeg: bytes, prompt: str, schema: dict | None = None,
+    jpeg: Optional[bytes], prompt: str, schema: dict | None = None,
     model: str | None = None, effort: str = "high",
 ) -> dict:
     """Ask Claude through the API, schema-constrained JSON out.
@@ -546,6 +547,13 @@ def _analyze_anthropic_api(
     import anthropic  # optional dependency, as in llm.py
 
     client = anthropic.Anthropic()
+    parts = []
+    if jpeg is not None:
+        parts.append({"type": "image", "source": {
+            "type": "base64", "media_type": "image/jpeg",
+            "data": base64.standard_b64encode(jpeg).decode(),
+        }})
+    parts.append({"type": "text", "text": prompt})
     response = client.beta.messages.create(
         model=model or ANALYSIS_MODEL,
         max_tokens=16000,
@@ -555,13 +563,7 @@ def _analyze_anthropic_api(
             "effort": effort,
             "format": {"type": "json_schema", "schema": schema or ANALYSIS_SCHEMA},
         },
-        messages=[{"role": "user", "content": [
-            {"type": "image", "source": {
-                "type": "base64", "media_type": "image/jpeg",
-                "data": base64.standard_b64encode(jpeg).decode(),
-            }},
-            {"type": "text", "text": prompt},
-        ]}],
+        messages=[{"role": "user", "content": parts}],
     )
     if response.stop_reason == "refusal":
         raise RuntimeError("le modele a refuse d'analyser cette photo")
@@ -586,6 +588,17 @@ def vision_json(
     if provider not in PROVIDERS:
         raise RuntimeError(f"LLM_PROVIDER inconnu: {provider}")
     return PROVIDERS[provider](jpeg, prompt, schema=schema, model=model,
+                               effort=effort)
+
+
+def text_json(
+    prompt: str, schema: dict, model: str, effort: str = "low",
+) -> dict:
+    """Text-only instructions -> JSON matching ``schema`` via LLM_PROVIDER."""
+    provider = os.environ.get("LLM_PROVIDER", "claude_cli")
+    if provider not in PROVIDERS:
+        raise RuntimeError(f"LLM_PROVIDER inconnu: {provider}")
+    return PROVIDERS[provider](None, prompt, schema=schema, model=model,
                                effort=effort)
 
 
