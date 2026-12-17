@@ -1,5 +1,13 @@
 FROM python:3.11-slim-bookworm
 
+ARG VERSION=dev
+ENV SMART_COACH_VERSION=${VERSION}
+LABEL org.opencontainers.image.title="smart_coach" \
+      org.opencontainers.image.description="Self-hosted AI fitness, nutrition and recovery coach" \
+      org.opencontainers.image.source="https://github.com/lguerard/smart_coach" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${VERSION}"
+
 # cron: worker service scheduler. tzdata: correct wall-clock times.
 # curl/ca-certificates/unzip: native installers below.
 RUN apt-get update && apt-get install -y --no-install-recommends \
