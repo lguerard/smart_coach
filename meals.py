@@ -24,12 +24,13 @@ first.
 import datetime as dt
 import json
 import os
+import secrets
 import sqlite3
 
 import body
 
 MEAL_MODEL = os.environ.get("MEAL_ANALYSIS_MODEL", "claude-opus-5-5")
-KINDS = ("plate", "menu")
+KINDS = ("plate", "menu", "text")
 # added: not in the day / in it (our row) / found in the food diary.
 NOT_ADDED, ADDED, IN_DIARY = 0, 1, 2
 # Health Connect meal types, and the local hour each one ends.
@@ -122,7 +123,7 @@ def analyze(
     """
     import progress
 
-    if kind not in KINDS:
+    if kind not in ("plate", "menu"):
         raise body.PhotoError("Type de photo inconnu.")
     jpeg = body.clean_image(raw)  # EXIF (place, time) stripped
     prompt = _prompt(kind, progress.remaining_today(conn, user_id, date).get(
@@ -151,13 +152,19 @@ def recent(conn: sqlite3.Connection, user_id: int, limit: int = 5) -> list[dict]
     ]
 
 
-def add_to_day(conn: sqlite3.Connection, user_id: int, meal_id: int) -> bool:
-    """Write an estimate's total into that day's nutrition (once).
+def add_to_day(
+    conn: sqlite3.Connection, user_id: int, meal_id: int, portion: float = 1.0,
+) -> bool:
+    """Write an estimate's total into that day's nutrition (once), scaled by ``portion``.
 
     Returns:
         bool: Whether it was added (False: not found, not usable, or
         already added).
     """
+    try:
+        factor = max(0.25, min(3.0, float(portion)))
+    except (TypeError, ValueError):
+        factor = 1.0
     row = conn.execute(
         "SELECT * FROM meal_estimates WHERE id = ? AND user_id = ?",
         (meal_id, user_id),
@@ -175,8 +182,10 @@ def add_to_day(conn: sqlite3.Connection, user_id: int, meal_id: int) -> bool:
         (f"smartcoach-meal-{meal_id}", user_id, row["created_at"],
          row["created_at"], row["local_date"],
          meal_type(conn, user_id, row["created_at"]),
-         total["kcal"], total.get("protein_g", 0), total.get("carbs_g", 0),
-         total.get("fat_g", 0)),
+         round(total["kcal"] * factor),
+         round((total.get("protein_g", 0) or 0) * factor),
+         round((total.get("carbs_g", 0) or 0) * factor),
+         round((total.get("fat_g", 0) or 0) * factor)),
     )
     conn.execute("UPDATE meal_estimates SET added = ? WHERE id = ?",
                  (ADDED, meal_id))
@@ -334,6 +343,182 @@ def day_summary(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
             "in_day": row["added"] != NOT_ADDED,
         })
     return {"meals": meals_out, "estimates": estimates}
+
+
+def add_water(
+    conn: sqlite3.Connection, user_id: int, date: str, volume_ml: int,
+) -> dict:
+    """Quick 1-tap hydration add stored with ``smartcoach-water-`` UUID."""
+    import metrics
+    import progress
+
+    dt.date.fromisoformat(date)
+    vol = int(volume_ml)
+    if vol < 50 or vol > 2000:
+        raise ValueError("Volume d'eau invalide (50 à 2000 ml).")
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    uuid = f"smartcoach-water-{secrets.token_hex(6)}"
+    conn.execute(
+        "INSERT INTO hydration (uuid, user_id, start_utc, end_utc, local_date, volume_ml) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (uuid, user_id, now, now, date, vol),
+    )
+    conn.commit()
+    total_ml = metrics.daily_wellness(conn, user_id, date).get("hydration_ml_today") or vol
+    target_ml = (progress.macro_targets(conn, user_id, date) or {}).get("hydration_target_ml")
+    return {"added_ml": vol, "hydration_ml_today": total_ml, "target_ml": target_ml}
+
+
+def save_favorite(
+    conn: sqlite3.Connection,
+    user_id: int,
+    name: str,
+    kcal: int,
+    protein_g: int = 0,
+    carbs_g: int = 0,
+    fat_g: int = 0,
+    meal_type_val: int | None = None,
+) -> int:
+    clean_name = (name or "").strip()[:100]
+    if not clean_name:
+        raise ValueError("Nom du favori requis.")
+    cal = int(kcal)
+    if cal <= 0 or cal > 5000:
+        raise ValueError("Calories invalides (1 à 5000 kcal).")
+    cur = conn.execute(
+        "INSERT INTO meal_favorites (user_id, name, kcal, protein_g, carbs_g, "
+        "fat_g, meal_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (user_id, clean_name, cal, max(0, int(protein_g)), max(0, int(carbs_g)),
+         max(0, int(fat_g)), meal_type_val,
+         dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def list_favorites(conn: sqlite3.Connection, user_id: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT id, name, kcal, protein_g, carbs_g, fat_g, meal_type "
+        "FROM meal_favorites WHERE user_id = ? ORDER BY name COLLATE NOCASE",
+        (user_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_favorite(conn: sqlite3.Connection, user_id: int, fav_id: int) -> bool:
+    cur = conn.execute(
+        "DELETE FROM meal_favorites WHERE id = ? AND user_id = ?",
+        (fav_id, user_id),
+    )
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def log_favorite(
+    conn: sqlite3.Connection, user_id: int, fav_id: int, date: str,
+    portion: float = 1.0,
+) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM meal_favorites WHERE id = ? AND user_id = ?",
+        (fav_id, user_id),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        factor = max(0.25, min(3.0, float(portion)))
+    except (TypeError, ValueError):
+        factor = 1.0
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    mtype = row["meal_type"] or meal_type(conn, user_id, now)
+    kcal = round(row["kcal"] * factor)
+    prot = round(row["protein_g"] * factor)
+    carbs = round(row["carbs_g"] * factor)
+    fat = round(row["fat_g"] * factor)
+    conn.execute(
+        "INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, local_date, "
+        "meal_type, calories, protein_g, carbs_g, fat_g) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (f"smartcoach-fav-{fav_id}-{secrets.token_hex(4)}", user_id, now, now,
+         date, mtype, kcal, prot, carbs, fat),
+    )
+    conn.commit()
+    return {"name": row["name"], "kcal": kcal, "protein_g": prot}
+
+
+def quick_add_manual(
+    conn: sqlite3.Connection,
+    user_id: int,
+    name: str,
+    kcal: int,
+    protein_g: int,
+    carbs_g: int,
+    fat_g: int,
+    date: str,
+    save_as_favorite: bool = False,
+) -> dict:
+    dt.date.fromisoformat(date)
+    clean_name = (name or "Repas rapide").strip()[:100]
+    cal = int(kcal)
+    if cal <= 0 or cal > 5000:
+        raise ValueError("Calories invalides (1 à 5000 kcal).")
+    prot = max(0, int(protein_g or 0))
+    carbs = max(0, int(carbs_g or 0))
+    fat = max(0, int(fat_g or 0))
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    mtype = meal_type(conn, user_id, now)
+    conn.execute(
+        "INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, local_date, "
+        "meal_type, calories, protein_g, carbs_g, fat_g) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (f"smartcoach-manual-{secrets.token_hex(6)}", user_id, now, now, date,
+         mtype, cal, prot, carbs, fat),
+    )
+    if save_as_favorite:
+        conn.execute(
+            "INSERT INTO meal_favorites (user_id, name, kcal, protein_g, carbs_g, "
+            "fat_g, meal_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, clean_name, cal, prot, carbs, fat, mtype, now),
+        )
+    conn.commit()
+    return {"name": clean_name, "kcal": cal, "protein_g": prot}
+
+
+def analyze_text(
+    conn: sqlite3.Connection, user_id: int, description: str, date: str,
+    analyzer=None,
+) -> dict:
+    """Estimate calories & macros from a plain-text meal description."""
+    import progress
+
+    desc = (description or "").strip()[:600]
+    if len(desc) < 3:
+        raise ValueError("Décris le repas en quelques mots.")
+    dt.date.fromisoformat(date)
+    remaining = progress.remaining_today(conn, user_id, date).get("remaining") or {}
+    left = []
+    if remaining.get("calories_kcal") is not None:
+        left.append(f"{remaining['calories_kcal']} kcal")
+    if remaining.get("protein_g") is not None:
+        left.append(f"{remaining['protein_g']} g de proteines")
+    budget = f"Il lui reste aujourd'hui {', '.join(left)}. " if left else ""
+    prompt = (
+        "Tu aides un homme qui souhaite perdre du gras et garder son muscle. "
+        f"{budget}Estime les calories et macros de ce repas decrit en texte, "
+        "avec des portions realistes en France, en francais. "
+        "best_choice: chaine vide. advice: une phrase concrete pour la fin de journee. "
+        f"Description du repas : {desc}"
+    )
+    analysis = (analyzer or (lambda text: body.text_json(
+        text, MEAL_SCHEMA, MEAL_MODEL, effort="low",
+    )))(prompt)
+    cursor = conn.execute(
+        "INSERT INTO meal_estimates (user_id, local_date, kind, analysis, created_at) "
+        "VALUES (?, ?, 'text', ?, ?)",
+        (user_id, date, json.dumps(analysis, ensure_ascii=False),
+         dt.datetime.now(dt.timezone.utc).isoformat()),
+    )
+    conn.commit()
+    return {"id": cursor.lastrowid, "kind": "text", "analysis": analysis}
 
 
 if __name__ == "__main__":

@@ -1,51 +1,63 @@
 {% extends "base.html" %}
-{% block title %}Donnees - Smart Coach{% endblock %}
+{% block title %}Données - Smart Coach{% endblock %}
 {% block content %}
 
-<section class="card p-4">
+<section class="card p-5 space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <div class="min-w-0" style="flex: 1 1 16rem;">
-      <h2 class="card-title">{{ icon('database', 16) }} Exporter toutes mes données</h2>
+    <div class="min-w-0" style="flex: 1 1 18rem;">
+      <h1 class="card-title text-base">{{ icon('database', 18) }} Données &amp; export</h1>
       <p class="text-xs mt-1" style="color: var(--muted);">
-        Tout ce que Smart Coach a sur toi, en un fichier : séances, sommeil, repas,
-        poids, niveaux, trophées, messages… Sans tes photos de Corps, sans tes passkeys
-        ni les réglages qui ouvriraient un accès (sujet ntfy, sauvegarde).
+        Toutes les données ingérées (Garmin + Health Connect), un jour par ligne. L'export exclut les photos privées, passkeys et secrets d'accès.
       </p>
     </div>
     <div class="flex flex-wrap gap-2">
-      <a href="/data/export.json" class="btn btn-primary btn-sm" download>{{ icon('database', 13) }} JSON</a>
-      <a href="/data/export.zip" class="btn btn-sm" download>{{ icon('copy', 13) }} CSV (tableur)</a>
+      <a href="/data/export.json" class="btn btn-primary btn-sm" download>{{ icon('database', 13) }} Exporter JSON</a>
+      <a href="/data/export.zip" class="btn btn-sm" download>{{ icon('copy', 13) }} Exporter CSV (ZIP)</a>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap items-center justify-between gap-3 pt-3" style="border-top: 1px solid var(--border);">
+    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filtrer colonnes">
+      <button type="button" class="filter-chip" data-col-group="all" aria-pressed="true">Toutes les colonnes</button>
+      <button type="button" class="filter-chip" data-col-group="activity" aria-pressed="false">Activité</button>
+      <button type="button" class="filter-chip" data-col-group="nutrition" aria-pressed="false">Nutrition</button>
+      <button type="button" class="filter-chip" data-col-group="body" aria-pressed="false">Corps &amp; Santé</button>
+    </div>
+    <div class="seg" role="navigation" aria-label="Fenêtre temporelle">
+      {% for n in (30, 90, 180) %}
+      <a href="/data?days={{ n }}" aria-current="{{ 'true' if days == n else 'false' }}">{{ n }} j</a>
+      {% endfor %}
     </div>
   </div>
 </section>
 
-<div class="flex items-center justify-between px-1">
-  <p class="text-xs" style="color: var(--muted);">
-    Toutes les donnees ingerees (Garmin + Health Connect), un jour par
-    ligne.
-  </p>
-  <div class="flex gap-1 text-xs shrink-0">
-    {% for n in (30, 90, 180) %}
-    <a href="/data?days={{ n }}"
-      class="px-2.5 py-1 rounded-full border"
-      style="border-color: var(--border); {{ 'color: var(--accent-text); font-weight: 600;' if days == n else 'color: var(--muted);' }}">
-      {{ n }}j
-    </a>
-    {% endfor %}
-  </div>
-</div>
+{% set cols = [
+  ("steps", "Pas", "activity"),
+  ("rhr", "FC repos", "body"),
+  ("sleep_h", "Sommeil (h)", "body"),
+  ("sessions_n", "Séances", "activity"),
+  ("sport_min", "Sport (min)", "activity"),
+  ("active_kcal", "Cal. actives", "activity"),
+  ("total_kcal", "Cal. brûlées", "activity"),
+  ("kcal_in", "Cal. mangées", "nutrition"),
+  ("protein_g", "Protéines (g)", "nutrition"),
+  ("hydration_ml", "Eau (ml)", "nutrition"),
+  ("weight_kg", "Poids (kg)", "body"),
+  ("body_fat_pct", "MG (%)", "body"),
+  ("lean_kg", "Masse maigre", "body"),
+  ("distance_km", "Dist. (km)", "activity"),
+  ("floors", "Étages", "activity"),
+] %}
 
 <div class="card p-0 overflow-hidden">
   <div class="overflow-x-auto">
-    <table class="text-xs num" style="border-collapse: collapse; min-width: 64rem;">
+    <table class="text-xs num w-full" style="border-collapse: collapse; min-width: 60rem;">
       <thead>
         <tr class="text-left" style="color: var(--muted);">
-          {% for h in ("Date", "Pas", "FC repos", "Sommeil h", "Seances",
-                       "Sport min", "Cal. actives", "Cal. brulees",
-                       "Cal. mangees", "Prot. g", "Eau ml", "Poids kg",
-                       "MG %", "MM kg", "Dist. km", "Etages") %}
-          <th class="px-3 py-2 font-medium whitespace-nowrap sticky top-0"
-            style="background: var(--surface-1-solid); border-bottom: 1px solid var(--border);">
+          <th class="sc-sticky-col px-3.5 py-2.5 font-semibold whitespace-nowrap sticky top-0" style="border-bottom: 1px solid var(--border);">Date</th>
+          {% for key, h, grp in cols %}
+          <th data-cgroup="{{ grp }}" class="px-3 py-2.5 font-semibold whitespace-nowrap sticky top-0"
+            style="background: var(--surface-top); border-bottom: 1px solid var(--border);">
             {{ h }}
           </th>
           {% endfor %}
@@ -53,15 +65,11 @@
       </thead>
       <tbody>
         {% for r in rows %}
-        <tr style="border-bottom: 1px solid var(--grid);">
-          <td class="px-3 py-1.5 whitespace-nowrap font-medium">{{ r.date }}</td>
-          {% for key in ("steps", "rhr", "sleep_h", "sessions_n",
-                         "sport_min", "active_kcal", "total_kcal",
-                         "kcal_in", "protein_g", "hydration_ml",
-                         "weight_kg", "body_fat_pct", "lean_kg",
-                         "distance_km", "floors") %}
-          <td class="px-3 py-1.5 whitespace-nowrap"
-            style="color: {{ 'var(--text-secondary)' if r[key] is not none else 'var(--muted)' }};">
+        <tr class="row-hover" style="border-bottom: 1px solid var(--grid);">
+          <td class="sc-sticky-col px-3.5 py-2 whitespace-nowrap font-semibold">{{ r.date }}</td>
+          {% for key, h, grp in cols %}
+          <td data-cgroup="{{ grp }}" class="px-3 py-2 whitespace-nowrap"
+            style="color: {{ 'var(--text-primary)' if r[key] is not none else 'var(--muted)' }};">
             {{ r[key] if r[key] is not none else "·" }}
           </td>
           {% endfor %}
@@ -72,4 +80,16 @@
   </div>
 </div>
 
+<script>
+(() => {
+  const btns = document.querySelectorAll('[data-col-group]');
+  btns.forEach((b) => b.addEventListener('click', () => {
+    const g = b.dataset.colGroup;
+    btns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    document.querySelectorAll('[data-cgroup]').forEach((cell) => {
+      cell.style.display = (g === 'all' || cell.dataset.cgroup === g) ? '' : 'none';
+    });
+  }));
+})();
+</script>
 {% endblock %}

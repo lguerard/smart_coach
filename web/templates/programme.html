@@ -2,43 +2,53 @@
 {% block title %}Programme - Smart Coach{% endblock %}
 {% block content %}
 
-<div class="card p-4">
-  <h1 class="card-title text-base">{{ icon('kettlebell', 18) }} Mon programme</h1>
-  <form method="post" action="/programme/push" class="float-right ml-3">
-    <button class="btn btn-primary btn-sm" title="Envoie la séance du jour et les prochaines séances déjà sur la montre, telles qu'elles sont maintenant">{{ icon('refresh', 13) }} Envoyer sur la montre</button>
-  </form>
-  <p class="text-xs mt-1" style="color: var(--text-secondary);">
-    Tes changements sont gardés et appliqués chaque matin : sur la montre,
-    dans l'agenda, sur l'accueil et dans le message. Les mouvements du
-    programme suivent ton niveau ; ceux que tu ajoutes gardent la quantité
-    que tu choisis.
-  </p>
+<section class="card p-5">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div class="min-w-0 flex-1" style="flex-basis: 18rem;">
+      <h1 class="card-title text-base">{{ icon('kettlebell', 18) }} Mon programme</h1>
+      <p class="text-xs mt-1.5" style="color: var(--text-secondary);">
+        Tes changements sont gardés et appliqués chaque matin : sur la montre, dans l'agenda,
+        sur l'accueil et dans le message. Les mouvements du programme suivent ton niveau ; ceux que tu ajoutes gardent la quantité choisie.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 shrink-0">
+      <a href="/settings#planning" class="btn btn-sm">{{ icon('sliders', 13) }} Planning &amp; équipements</a>
+      <form method="post" action="/programme/push">
+        <button class="btn btn-primary btn-sm" title="Envoie la séance du jour et les prochaines séances déjà sur la montre">
+          {{ icon('watch', 13) }} Envoyer sur la montre
+        </button>
+      </form>
+    </div>
+  </div>
+
   <div class="plan-week mt-4" aria-label="Ta semaine">
     {% for d in week %}
     <div class="plan-day{{ ' is-today' if d.today }}{{ ' is-rest' if d.rest }}" style="--day: var(--{{ d.colour }});">
       <p class="plan-name">{{ d.name[:3] }} <span class="num">{{ d.num }}</span></p>
-      <span class="plan-icon">{{ icon(d.icon, 17) }}</span>
+      <span class="plan-icon">{{ icon(d.icon, 16) }}</span>
       <p class="plan-label">{{ d.label }}</p>
       {% if d.start %}<p class="plan-meta num">{{ d.start }} · {{ d.minutes }} min</p>{% endif %}
       {% if d.level is not none %}<span class="plan-level num">niv. {{ d.level }}</span>{% endif %}
     </div>
     {% endfor %}
   </div>
-</div>
+</section>
 
 {% if error %}
-<div class="card p-3 text-sm" style="border-color: var(--critical); color: var(--critical);">{{ error }}</div>
+<div class="card p-4 text-sm" style="border-color: var(--critical); color: var(--critical);">{{ error }}</div>
 {% elif pushed %}
-<div class="card p-3 text-sm" style="border-color: var(--accent); color: var(--accent-text);">{{ pushed }}</div>
+<div class="card p-4 text-sm" style="border-color: var(--accent); color: var(--accent-text);">{{ pushed }}</div>
 {% elif saved %}
-<div class="card p-3 text-sm flex flex-wrap items-center justify-between gap-2" style="border-color: var(--good); color: var(--good);">
-  Enregistré. Les prochaines séances déjà sur la montre se mettent à jour d'elles-mêmes le matin même, ou tout de suite :
-  <form method="post" action="/programme/push"><button class="btn btn-primary btn-sm">{{ icon('refresh', 13) }} Envoyer sur la montre</button></form>
+<div class="card p-4 text-sm flex flex-wrap items-center justify-between gap-2" style="border-color: var(--good); color: var(--good);">
+  <span>Enregistré. Les prochaines séances déjà sur la montre se mettent à jour le matin même, ou tout de suite :</span>
+  <form method="post" action="/programme/push">
+    <button class="btn btn-primary btn-sm">{{ icon('watch', 13) }} Envoyer sur la montre</button>
+  </form>
 </div>
 {% endif %}
 
 {% if heavier_bell %}
-<div class="card p-4 text-sm" style="border-color: color-mix(in srgb, var(--accent) 50%, transparent);">
+<div class="card p-4 text-sm" style="border-color: color-mix(in srgb, var(--accent) 50%, var(--border));">
   <p class="card-title">{{ icon('kettlebell', 16) }} Tu plafonnes à {{ '%g' % heavier_bell.current }} kg</p>
   <p class="text-xs mt-1" style="color: var(--text-secondary);">
     {{ heavier_bell.types | join(', ') }} : tu es en haut de la progression avec ce poids.
@@ -49,12 +59,10 @@
 {% endif %}
 
 {% if watch_edits %}
-<div class="card p-4">
-  <h2 class="card-title mb-1">{{ icon('refresh', 16) }} Repris de Garmin</h2>
-  <p class="text-xs mb-2" style="color: var(--muted);">
-    Ce que tu as changé dans Garmin Connect sur une séance du coach est
-    repris ici plutôt qu'écrasé. Pour revenir en arrière, modifie le
-    programme ci-dessous.
+<div class="card p-5">
+  <h2 class="card-title mb-1">{{ icon('watch', 16) }} Repris de Garmin</h2>
+  <p class="text-xs mb-2.5" style="color: var(--muted);">
+    Ce que tu as changé dans Garmin Connect sur une séance du coach est repris ici plutôt qu'écrasé.
   </p>
   <ul class="space-y-1 text-sm">
     {% for e in watch_edits %}
@@ -66,16 +74,103 @@
 {% endif %}
 
 {% if not blocks %}
-<div class="card p-5 text-sm text-center" style="color: var(--muted);">
+<div class="card p-6 text-sm text-center" style="color: var(--muted);">
   Aucune séance modifiable dans ton planning (circuits et kettlebell).
-  Le planning se règle dans <a href="/settings" class="link">Réglages</a>.
+  Le planning se règle dans <a href="/settings#planning" class="link">Réglages</a>.
 </div>
 {% endif %}
 
-<div class="grid gap-4 lg:grid-cols-2 items-start">
+<!-- Life Modes: Injuries / Sensitive Zones & Travel Mode -->
+<div class="sc-grid-2">
+  <section class="card p-5 space-y-3" id="blessures">
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="card-title">{{ icon('bandage', 16) }} Zones sensibles / Blessures</h2>
+      {% if active_injuries %}<span class="badge num" style="--badge: var(--warning);">{{ active_injuries | length }} active{{ 's' if active_injuries | length > 1 }}</span>{% endif %}
+    </div>
+    <p class="text-xs" style="color: var(--muted);">
+      Substitue ou signale automatiquement les exercices sollicitant une zone déclarée sensible.
+    </p>
+    {% if active_injuries %}
+    <ul class="space-y-1.5 text-xs">
+      {% for inj in active_injuries %}
+      <li class="sc-tile p-2.5 flex items-center justify-between gap-2">
+        <div>
+          <strong>{{ inj.label }}</strong>
+          <span style="color: var(--muted);">· jusqu'au {{ inj.end_date[8:10] }}/{{ inj.end_date[5:7] }}</span>
+          {% if inj.note %}<p class="mt-0.5" style="color: var(--text-secondary);">{{ inj.note }}</p>{% endif %}
+        </div>
+        <form method="post" action="/injuries/{{ inj.id }}/delete">
+          <button class="btn btn-sm" style="color: var(--critical);">Lever</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="/injuries/add" class="grid sm:grid-cols-4 gap-2 items-end text-xs">
+      <label class="grid gap-1 sm:col-span-2">Zone
+        <select name="muscle" required class="rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
+          {% for key, label in muscle_choices %}
+          <option value="{{ key }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="grid gap-1">Durée (j)
+        <input name="days" type="number" min="1" max="90" value="7" class="rounded-xl border px-2.5 py-1.5 text-xs num" style="border-color: var(--border);">
+      </label>
+      <button class="btn btn-sm justify-center">Déclarer</button>
+      <label class="grid gap-1 sm:col-span-4">Précision (optionnel)
+        <input name="note" maxlength="200" placeholder="Ex. gêne épaule sur mouvements au-dessus de la tête" class="rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
+      </label>
+    </form>
+  </section>
+
+  <section class="card p-5 space-y-3" id="deplacement">
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="card-title">{{ icon('plane', 16) }} Mode Déplacement / Vacances</h2>
+      {% if active_travel %}<span class="badge" style="--badge: var(--accent);">Actif · {{ active_travel.label }}</span>{% endif %}
+    </div>
+    <p class="text-xs" style="color: var(--muted);">
+      Passe les séances en poids du corps, met les relances en pause et protège ta série sans pénalité.
+    </p>
+    {% if travel_periods %}
+    <ul class="space-y-1.5 text-xs">
+      {% for tr in travel_periods[:4] %}
+      <li class="sc-tile p-2.5 flex items-center justify-between gap-2">
+        <div>
+          <strong>{{ tr.label }}</strong>
+          <span class="num" style="color: var(--muted);">· {{ tr.start_date[8:10] }}/{{ tr.start_date[5:7] }} → {{ tr.end_date[8:10] }}/{{ tr.end_date[5:7] }}</span>
+        </div>
+        <form method="post" action="/travel/{{ tr.id }}/delete">
+          <button class="link" style="color: var(--critical);">supprimer</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="/travel/add" class="grid sm:grid-cols-2 gap-2 items-end text-xs">
+      <label class="grid gap-1">Du
+        <input type="date" name="start_date" value="{{ today }}" required class="rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
+      </label>
+      <label class="grid gap-1">Au
+        <input type="date" name="end_date" value="{{ today }}" required class="rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
+      </label>
+      <label class="grid gap-1 sm:col-span-2">Lieu / libellé
+        <input name="label" placeholder="Ex. Déplacement pro Lyon" maxlength="100" class="rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
+      </label>
+      <div class="sm:col-span-2 flex flex-wrap gap-3 text-xs">
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="bodyweight_only" value="1" checked> Poids du corps seul</label>
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="mute_nudges" value="1" checked> Couper rappels 16h/soir</label>
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="freeze_streak" value="1" checked> Geler la série</label>
+      </div>
+      <button class="btn btn-sm sm:col-span-2 justify-center">Planifier cette période</button>
+    </form>
+  </section>
+</div>
+
+<div class="sc-grid-2">
 {% for b in blocks %}
 {% set bstyle = session_style.get(b.type, ('target', 'accent')) %}
-<section class="card p-4 prog-block" style="--day: var(--{{ bstyle[1] }});">
+<section id="block-{{ b.type }}-{{ b.circuit or 'main' }}" class="card p-5 prog-block space-y-4" style="--day: var(--{{ bstyle[1] }});">
   <div class="flex items-center justify-between gap-3">
     <div class="flex items-center gap-3 min-w-0">
       <span class="session-icon">{{ icon(bstyle[0], 20) }}</span>
@@ -84,21 +179,25 @@
         <p class="text-xs" style="color: var(--muted);">{{ b.library | rejectattr('removed') | list | length + b.own | length }} mouvements</p>
       </div>
     </div>
-    <div class="ring ring-sm has-pop" tabindex="0" style="--size: 50px; --pct: {{ (b.level or 0) * 100 / level_max }}; --ring-color: var(--day); --ring-hole: var(--surface-1);">
-      <div class="ring-inner"><span class="ring-value" style="font-size: 0.95rem;">{{ b.level }}</span><span class="ring-label" style="font-size: 0.5rem;">niveau</span></div>
-      <span class="pop" role="tooltip" style="left: auto; right: 0; transform: none;"><strong>Niveau {{ b.level }} sur {{ level_max }}</strong> : il monte quand la séance est faite sans difficulté ou notée « trop facile », et redescend après une pause.</span>
+    <div class="has-pop shrink-0" tabindex="0">
+      {{ dial_svg((b.level or 0) * 100 / level_max, b.level, 'niv.', '--' ~ bstyle[1], 68) }}
+      <span class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">
+        <strong>Niveau {{ b.level }} sur {{ level_max }}</strong> : il monte quand la séance est faite sans difficulté ou notée « trop facile », et redescend après une pause.
+      </span>
     </div>
   </div>
-  <p class="text-xs mt-2 p-2.5 rounded-lg" style="background: var(--surface-2); color: var(--text-secondary);">{{ b.summary }}</p>
+
+  <p class="text-xs p-3 rounded-xl" style="background: var(--well); color: var(--text-secondary);">{{ b.summary }}</p>
+
   {% set ns = b.next_step %}
-  <details class="next-step fold mt-2" {{ 'open' if ns.changes | length <= 3 }}>
+  <details class="next-step fold" {{ 'open' if ns.changes | length <= 3 }}>
     <summary class="cursor-pointer list-none flex items-center gap-2 text-xs font-semibold">
       <span class="next-badge">{{ icon('trending-up', 12) }} {{ 'Niveau max' if ns.at_max else 'Niveau ' ~ (b.level + 1) }}</span>
       <span style="color: var(--text-secondary);">{{ 'La suite' if ns.at_max else 'Ce qui change au prochain palier' }}</span>
       <span class="fold-chevron ml-auto">{{ icon('chevron-down', 12) }}</span>
     </summary>
     {% if ns.changes %}
-    <ul class="mt-2 space-y-1 text-xs">
+    <ul class="mt-2.5 space-y-1 text-xs">
       {% for c in ns.changes %}<li class="flex gap-2"><span style="color: var(--day);">↗</span><span>{{ c }}</span></li>{% endfor %}
     </ul>
     {% endif %}
@@ -106,7 +205,7 @@
   </details>
 
   {% if b.fixed_rounds %}
-  <form method="post" action="/programme/override/clear" class="flex items-center justify-between gap-2 mt-3 text-sm">
+  <form method="post" action="/programme/override/clear" class="flex items-center justify-between gap-2 text-sm sc-tile p-3">
     <span>{{ b.fixed_rounds }} tours <span class="text-xs" style="color: var(--muted);">· fixé depuis Garmin</span></span>
     <input type="hidden" name="session_type" value="{{ b.type }}">
     <input type="hidden" name="circuit" value="{{ b.circuit }}">
@@ -114,197 +213,267 @@
     <button class="btn btn-sm">Rétablir</button>
   </form>
   {% endif %}
-  <p class="caption mt-4 mb-1.5">Mouvements du programme</p>
-  <ul class="divide-y" style="border-color: var(--border);">
-    {% for m in b.library %}
-    <li class="move-row py-1.5 flex items-center justify-between gap-2" style="border-color: var(--border);">
-      <div class="min-w-0 flex items-center gap-3">
-        {% if not m.removed %}{{ move_art(m.key, 52, m.name) }}{% endif %}
-        <div class="min-w-0">
-        <p class="text-sm {{ 'line-through' if m.removed }}" style="{{ 'color: var(--muted);' if m.removed }}">
-          {{ m.name }} {% if not m.removed %}<span class="chip" style="--chip: var(--day);"><span class="num">{{ m.amount }}</span></span>{% endif %}{% if m.fixed %} <span class="text-xs" style="color: var(--muted);">· fixé depuis Garmin</span>{% endif %}
-        </p>
-        {% if m.swapped %}<p class="text-[11px]" style="color: var(--violet);">{{ icon('refresh', 11) }} remplace « {{ m.planned_name }} »</p>{% endif %}
-        {% if not m.removed %}
-        <div class="flex flex-wrap gap-x-3">
-        {% if m.cue %}
-        <details class="text-xs mt-0.5">
-          <summary class="cursor-pointer link">Comment le faire</summary>
-          <p class="mt-1 leading-relaxed" style="color: var(--text-secondary);">{{ m.cue }}</p>
-        </details>
-        {% endif %}
-        <details class="text-xs mt-0.5 swap-box">
-          <summary class="cursor-pointer link">Remplacer</summary>
-          <form method="post" action="/programme/swap" class="swap-form mt-1.5" data-unit="{{ m.unit }}" data-current="{{ m.key }}">
+
+  <div>
+    <p class="caption mb-2">Mouvements du programme</p>
+    <ul class="divide-y" style="border-color: var(--border);">
+      {% for m in b.library %}
+      <li class="move-row py-2 flex items-center justify-between gap-2" style="border-color: var(--border);">
+        <div class="min-w-0 flex items-center gap-3">
+          {% if not m.removed %}{{ move_art(m.key, 52, m.name) }}{% endif %}
+          <div class="min-w-0">
+            <p class="text-sm font-medium {{ 'line-through' if m.removed }}" style="{{ 'color: var(--muted);' if m.removed }}">
+              {{ m.name }}
+              {% if not m.removed %}<span class="chip ml-1" style="--chip: var(--day);"><span class="num">{{ m.amount }}</span></span>{% endif %}
+              {% if personal_records.get(m.key) %}{% set pr = personal_records[m.key] %}<span class="sc-pr-badge ml-1 num">{{ icon('award', 10) }} PR {{ '%g' % pr.weight_kg if pr.weight_kg else pr.reps }}</span>{% endif %}
+              {% if m.fixed %}<span class="text-xs" style="color: var(--muted);"> · fixé Garmin</span>{% endif %}
+            </p>
+            {% if m.swapped %}<p class="text-[11px]" style="color: var(--violet);">{{ icon('refresh', 11) }} remplace « {{ m.planned_name }} »</p>{% endif %}
+            {% if not m.removed %}
+            <div class="flex flex-wrap gap-x-3 mt-0.5">
+              {% if m.cue %}
+              <details class="text-xs">
+                <summary class="cursor-pointer link">Comment le faire</summary>
+                <p class="mt-1 leading-relaxed" style="color: var(--text-secondary);">{{ m.cue }}</p>
+              </details>
+              {% endif %}
+              <button type="button" class="text-xs link bg-transparent border-0 p-0 cursor-pointer"
+                      data-open-swap
+                      data-session-type="{{ b.type }}"
+                      data-circuit="{{ b.circuit }}"
+                      data-slot="{{ m.slot }}"
+                      data-move-name="{{ m.name }}"
+                      data-unit="{{ m.unit }}"
+                      data-current="{{ m.key }}"
+                      data-alts='{{ m.alts | tojson }}'>
+                Remplacer
+              </button>
+              {% if m.swapped %}
+              <form method="post" action="/programme/swap" class="inline">
+                <input type="hidden" name="session_type" value="{{ b.type }}">
+                <input type="hidden" name="circuit" value="{{ b.circuit }}">
+                <input type="hidden" name="slot" value="{{ m.slot }}">
+                <input type="hidden" name="variant_key" value="">
+                <button class="text-xs link">Remettre l'original</button>
+              </form>
+              {% endif %}
+            </div>
+            {% endif %}
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          {% if m.fixed %}
+          <form method="post" action="/programme/override/clear">
             <input type="hidden" name="session_type" value="{{ b.type }}">
             <input type="hidden" name="circuit" value="{{ b.circuit }}">
             <input type="hidden" name="slot" value="{{ m.slot }}">
-            <input type="hidden" name="variant_key" value="">
-            <input type="search" class="swap-search w-full rounded-lg border px-2.5 py-1.5 text-sm" style="border-color: var(--border);"
-              placeholder="Chercher un exercice ou un muscle (dos, fessiers…)" autocomplete="off" aria-label="Chercher un exercice">
-            <ul class="swap-results mt-1.5">
-              {% for a in m.alts %}<li><button type="button" class="swap-pick" data-key="{{ a.key }}">{{ a.name }} <span class="swap-tag">même famille</span></button></li>{% endfor %}
-            </ul>
-            <p class="mt-1" style="color: var(--muted);">Même quantité, même place dans le circuit, et sur la montre aussi.{% if m.unit == 'reps' %} Ici on compte des répétitions : les exercices tenus (planche, chaise…) ne sont pas proposés.{% endif %}</p>
+            <button class="btn btn-sm" title="La quantité suit à nouveau ton niveau">Rétablir</button>
           </form>
-        </details>
-        {% if m.swapped %}
-        <form method="post" action="/programme/swap" class="mt-0.5">
-          <input type="hidden" name="session_type" value="{{ b.type }}">
-          <input type="hidden" name="circuit" value="{{ b.circuit }}">
-          <input type="hidden" name="slot" value="{{ m.slot }}">
-          <input type="hidden" name="variant_key" value="">
-          <button class="text-xs link">Remettre l'original</button>
-        </form>
-        {% endif %}
+          {% endif %}
+          <form method="post" action="/programme/slot">
+            <input type="hidden" name="session_type" value="{{ b.type }}">
+            <input type="hidden" name="circuit" value="{{ b.circuit }}">
+            <input type="hidden" name="slot" value="{{ m.slot }}">
+            <input type="hidden" name="removed" value="{{ '0' if m.removed else '1' }}">
+            <button class="btn btn-sm">{{ 'Remettre' if m.removed else 'Retirer' }}</button>
+          </form>
         </div>
-        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <div>
+    <p class="caption mb-2">Mes mouvements</p>
+    {% if b.own %}
+    <ul class="divide-y" style="border-color: var(--border);">
+      {% for m in b.own %}
+      <li class="move-row py-2 flex items-start justify-between gap-2" style="border-color: var(--border);">
+        <div class="min-w-0">
+          <p class="text-sm font-medium">{{ m.name }}
+            <span class="text-xs font-normal" style="color: var(--muted);">{{ m.amount }}{{ ' s' if m.unit == 'sec' else ' reps' }} ·
+              {{ 'à chaque tour' if m.placement == 'round' else 'une fois à la fin' }}
+              {% if b.type == 'kettlebell' and not m.circuit %}· circuits A et B{% endif %}</span>
+          </p>
+          {% if m.cue %}<p class="text-xs" style="color: var(--text-secondary);">{{ m.cue }}</p>{% endif %}
+          {% if m.garmin_key %}<p class="text-xs" style="color: var(--muted);">Montre : {{ m.garmin_label }}</p>{% endif %}
         </div>
-      </div>
-      {% if m.fixed %}
-      <form method="post" action="/programme/override/clear">
-        <input type="hidden" name="session_type" value="{{ b.type }}">
-        <input type="hidden" name="circuit" value="{{ b.circuit }}">
-        <input type="hidden" name="slot" value="{{ m.slot }}">
-        <button class="btn btn-sm" title="La quantité suit à nouveau ton niveau">Rétablir</button>
-      </form>
-      {% endif %}
-      <form method="post" action="/programme/slot">
-        <input type="hidden" name="session_type" value="{{ b.type }}">
-        <input type="hidden" name="circuit" value="{{ b.circuit }}">
-        <input type="hidden" name="slot" value="{{ m.slot }}">
-        <input type="hidden" name="removed" value="{{ '0' if m.removed else '1' }}">
-        <button class="btn btn-sm">{{ 'Remettre' if m.removed else 'Retirer' }}</button>
-      </form>
-    </li>
-    {% endfor %}
-  </ul>
+        <div class="flex flex-col gap-1 shrink-0">
+          <form method="post" action="/programme/move/{{ m.id }}/placement">
+            <input type="hidden" name="placement" value="{{ 'end' if m.placement == 'round' else 'round' }}">
+            <button class="btn btn-sm w-full">{{ 'Une fois à la fin' if m.placement == 'round' else 'À chaque tour' }}</button>
+          </form>
+          <form method="post" action="/programme/move/{{ m.id }}/delete">
+            <button class="btn btn-sm w-full" style="color: var(--critical);">Supprimer</button>
+          </form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-xs" style="color: var(--muted);">Aucun pour l'instant.</p>
+    {% endif %}
 
-  <p class="caption mt-4 mb-1.5">Mes mouvements</p>
-  {% if b.own %}
-  <ul class="divide-y" style="border-color: var(--border);">
-    {% for m in b.own %}
-    <li class="move-row py-1.5 flex items-start justify-between gap-2" style="border-color: var(--border);">
-      <div class="min-w-0">
-        <p class="text-sm">{{ m.name }}
-          <span class="text-xs" style="color: var(--muted);">{{ m.amount }}{{ ' s' if m.unit == 'sec' else ' reps' }} ·
-            {{ 'à chaque tour' if m.placement == 'round' else 'une fois à la fin' }}
-            {% if b.type == 'kettlebell' and not m.circuit %}· circuits A et B{% endif %}</span></p>
-        {% if m.cue %}<p class="text-xs" style="color: var(--text-secondary);">{{ m.cue }}</p>{% endif %}
-        {% if m.garmin_key %}<p class="text-xs" style="color: var(--muted);">Montre : {{ m.garmin_label }}</p>{% endif %}
-      </div>
-      <div class="flex flex-col gap-1 shrink-0">
-        <form method="post" action="/programme/move/{{ m.id }}/placement">
-          <input type="hidden" name="placement" value="{{ 'end' if m.placement == 'round' else 'round' }}">
-          <button class="btn btn-sm w-full">{{ 'Une fois à la fin' if m.placement == 'round' else 'À chaque tour' }}</button>
-        </form>
-        <form method="post" action="/programme/move/{{ m.id }}/delete">
-          <button class="btn btn-sm w-full" style="color: var(--critical);">Supprimer</button>
-        </form>
-      </div>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="text-xs" style="color: var(--muted);">Aucun pour l'instant.</p>
-  {% endif %}
-
-  <details class="mt-3">
-    <summary class="cursor-pointer text-sm font-medium link">+ Ajouter un mouvement</summary>
-    <form method="post" action="/programme/move" class="grid gap-2 mt-3 text-sm">
-      <input type="hidden" name="session_type" value="{{ b.type }}">
-      <label>Nom
-        <input name="name" required maxlength="60" placeholder="Étirement triceps kettlebell"
-          class="mt-1 w-full rounded-lg border px-3 py-2" style="border-color: var(--border);">
-      </label>
-      <label>Comment le faire (facultatif)
-        <input name="cue" maxlength="300" placeholder="Kettlebell derrière la tête, coudes vers le plafond, laisse descendre doucement."
-          class="mt-1 w-full rounded-lg border px-3 py-2" style="border-color: var(--border);">
-      </label>
-      <div class="grid grid-cols-2 gap-2">
-        <label>Quantité
-          <input name="amount" type="number" min="1" max="{{ max_amount }}" value="30" required
-            class="mt-1 w-full rounded-lg border px-3 py-2" style="border-color: var(--border);">
+    <details class="mt-3">
+      <summary class="cursor-pointer text-sm font-medium link">+ Ajouter un mouvement</summary>
+      <form method="post" action="/programme/move" class="grid gap-2 mt-3 text-sm">
+        <input type="hidden" name="session_type" value="{{ b.type }}">
+        <label>Nom
+          <input name="name" required maxlength="60" placeholder="Étirement triceps kettlebell"
+            class="mt-1 w-full rounded-xl border px-3 py-2" style="border-color: var(--border);">
         </label>
-        <label>Unité
-          <select name="unit" class="mt-1 w-full rounded-lg border px-3 py-2" style="border-color: var(--border);">
-            <option value="sec">secondes</option>
-            <option value="reps">répétitions</option>
+        <label>Comment le faire (facultatif)
+          <input name="cue" maxlength="300" placeholder="Kettlebell derrière la tête, coudes vers le plafond…"
+            class="mt-1 w-full rounded-xl border px-3 py-2" style="border-color: var(--border);">
+        </label>
+        <div class="grid grid-cols-2 gap-2">
+          <label>Quantité
+            <input name="amount" type="number" min="1" max="{{ max_amount }}" value="30" required
+              class="mt-1 w-full rounded-xl border px-3 py-2" style="border-color: var(--border);">
+          </label>
+          <label>Unité
+            <select name="unit" class="mt-1 w-full rounded-xl border px-3 py-2" style="border-color: var(--border);">
+              <option value="sec">secondes</option>
+              <option value="reps">répétitions</option>
+            </select>
+          </label>
+        </div>
+        <label>Quand
+          <select name="placement" class="mt-1 w-full rounded-xl border px-3 py-2" style="border-color: var(--border);">
+            <option value="end">une fois, à la fin (étirement)</option>
+            <option value="round">à chaque tour</option>
           </select>
         </label>
-      </div>
-      <label>Quand
-        <select name="placement" class="mt-1 w-full rounded-lg border px-3 py-2" style="border-color: var(--border);">
-          <option value="end">une fois, à la fin (étirement)</option>
-          <option value="round">à chaque tour</option>
-        </select>
-      </label>
-      {% if b.type == 'kettlebell' %}
-      <label>Circuit
-        <select name="circuit" class="mt-1 w-full rounded-lg border px-3 py-2" style="border-color: var(--border);">
-          <option value="">A et B</option>
-          <option value="{{ b.circuit }}">seulement le circuit {{ b.circuit }}</option>
-        </select>
-      </label>
-      {% else %}
-      <input type="hidden" name="circuit" value="">
-      {% endif %}
-      <label>Exercice affiché sur la montre
-        <select name="garmin_key" class="mt-1 w-full rounded-lg border px-3 py-2" style="border-color: var(--border);">
-          {% for key, (label, _) in picker.items() %}
-          <option value="{{ key }}">{{ label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <button class="btn btn-primary mt-1">Ajouter</button>
-    </form>
-  </details>
+        {% if b.type == 'kettlebell' %}
+        <label>Circuit
+          <select name="circuit" class="mt-1 w-full rounded-xl border px-3 py-2" style="border-color: var(--border);">
+            <option value="">A et B</option>
+            <option value="{{ b.circuit }}">seulement le circuit {{ b.circuit }}</option>
+          </select>
+        </label>
+        {% else %}
+        <input type="hidden" name="circuit" value="">
+        {% endif %}
+        <label>Exercice affiché sur la montre
+          <select name="garmin_key" class="mt-1 w-full rounded-xl border px-3 py-2" style="border-color: var(--border);">
+            {% for key, (label, _) in picker.items() %}
+            <option value="{{ key }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button class="btn btn-primary mt-1">Ajouter</button>
+      </form>
+    </details>
+  </div>
 </section>
 {% endfor %}
+</div>
+
+<!-- Centered Exercise Swap Search Modal -->
+<div id="swap-backdrop" class="sc-backdrop"></div>
+<div id="swap-modal" class="card p-5 hidden" style="position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(460px, 92vw); z-index: 75; box-shadow: var(--pop-shadow); background: var(--surface-1-solid);">
+  <div class="flex items-center justify-between gap-2 pb-3" style="border-bottom: 1px solid var(--border);">
+    <div>
+      <p class="caption">Remplacer un exercice</p>
+      <h3 id="swap-title" class="font-semibold text-base mt-0.5"></h3>
+    </div>
+    <button type="button" id="swap-close" class="btn btn-sm">Fermer</button>
+  </div>
+  <input id="swap-search" type="search" class="w-full mt-3 rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);" placeholder="Chercher un mouvement ou muscle (dos, fessiers…)">
+  <form id="swap-submit-form" method="post" action="/programme/swap">
+    <input type="hidden" name="session_type" id="swap-f-type">
+    <input type="hidden" name="circuit" id="swap-f-circuit">
+    <input type="hidden" name="slot" id="swap-f-slot">
+    <input type="hidden" name="variant_key" id="swap-f-variant">
+  </form>
+  <ul id="swap-list" class="mt-3 space-y-1.5 max-h-64 overflow-y-auto"></ul>
+  <p class="text-xs mt-3" style="color: var(--muted);">Même quantité, même place dans le circuit, et synchronisé sur la montre.</p>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-  // "Remplacer": the move's own family first, then a search through
-  // every exercise the coach knows (name or muscle, accents ignored).
-  // A place counted in repetitions only offers moves counted that way.
   (() => {
     const all = {{ catalogue | tojson }};
-    const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const plain = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const index = all.map((e) => ({ ...e, text: plain(e.name + ' ' + e.muscles.join(' ')) }));
-    document.querySelectorAll('.swap-form').forEach((form) => {
-      const input = form.querySelector('.swap-search');
-      const list = form.querySelector('.swap-results');
-      const family = list.innerHTML;
-      const pick = (key) => { form.querySelector('[name="variant_key"]').value = key; form.submit(); };
-      list.addEventListener('click', (e) => {
-        const b = e.target.closest('.swap-pick');
-        if (b) pick(b.dataset.key);
-      });
-      input.addEventListener('input', () => {
-        const q = plain(input.value.trim());
-        if (!q) { list.innerHTML = family; return; }
-        const words = q.split(/\s+/);
-        const found = index.filter((e) => e.key !== form.dataset.current
-          && (form.dataset.unit === 'sec' || e.unit === 'reps')
-          && words.every((w) => e.text.includes(w))).slice(0, 12);
-        list.replaceChildren(...found.map((e) => {
-          const li = document.createElement('li');
-          const b = document.createElement('button');
-          b.type = 'button'; b.className = 'swap-pick'; b.dataset.key = e.key;
-          b.textContent = e.name + ' ';
-          const tag = document.createElement('span');
-          tag.className = 'swap-tag'; tag.textContent = e.muscles.join(', ');
-          b.append(tag); li.append(b); return li;
-        }));
-        if (!found.length) {
-          const li = document.createElement('li');
-          li.textContent = 'Aucun exercice ne correspond.'; li.style.color = 'var(--muted)';
-          list.append(li);
-        }
+
+    const modal = document.getElementById('swap-modal');
+    const backdrop = document.getElementById('swap-backdrop');
+    const search = document.getElementById('swap-search');
+    const list = document.getElementById('swap-list');
+    const title = document.getElementById('swap-title');
+    const fForm = document.getElementById('swap-submit-form');
+    let ctx = null;
+
+    const closeModal = () => {
+      modal.classList.add('hidden');
+      backdrop.classList.remove('is-open');
+    };
+    const renderItems = (items) => {
+      list.replaceChildren(...items.map((item) => {
+        const li = document.createElement('li');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'w-full text-left sc-tile sc-tile-hover p-2.5 flex items-center justify-between gap-2 text-sm';
+        btn.innerHTML = `<span class="font-medium"></span><span class="text-xs" style="color:var(--muted);"></span>`;
+        btn.firstChild.textContent = item.name;
+        btn.lastChild.textContent = item.tag || '';
+        btn.addEventListener('click', () => {
+          document.getElementById('swap-f-type').value = ctx.sessionType;
+          document.getElementById('swap-f-circuit').value = ctx.circuit;
+          document.getElementById('swap-f-slot').value = ctx.slot;
+          document.getElementById('swap-f-variant').value = item.key;
+          fForm.submit();
+        });
+        li.append(btn);
+        return li;
+      }));
+      if (!items.length) {
+        const li = document.createElement('li');
+        li.className = 'text-xs text-center py-4';
+        li.style.color = 'var(--muted)';
+        li.textContent = 'Aucun exercice ne correspond.';
+        list.append(li);
+      }
+    };
+
+    document.querySelectorAll('[data-open-swap]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ctx = {
+          sessionType: btn.dataset.sessionType,
+          circuit: btn.dataset.circuit,
+          slot: btn.dataset.slot,
+          unit: btn.dataset.unit,
+          current: btn.dataset.current,
+          alts: JSON.parse(btn.dataset.alts || '[]'),
+        };
+        title.textContent = btn.dataset.moveName;
+        search.value = '';
+        renderItems(ctx.alts.map((a) => ({ key: a.key, name: a.name, tag: 'même famille' })));
+        modal.classList.remove('hidden');
+        backdrop.classList.add('is-open');
+        setTimeout(() => search.focus(), 40);
       });
     });
+
+    search.addEventListener('input', () => {
+      if (!ctx) return;
+      const q = plain(search.value.trim());
+      if (!q) {
+        renderItems(ctx.alts.map((a) => ({ key: a.key, name: a.name, tag: 'même famille' })));
+        return;
+      }
+      const words = q.split(/\s+/);
+      const found = index.filter((e) => e.key !== ctx.current
+        && (ctx.unit === 'sec' || e.unit === 'reps')
+        && words.every((w) => e.text.includes(w))).slice(0, 14);
+      renderItems(found.map((e) => ({ key: e.key, name: e.name, tag: e.muscles.join(', ') })));
+    });
+
+    document.getElementById('swap-close').addEventListener('click', closeModal);
+    backdrop.addEventListener('click', closeModal);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeModal(); });
   })();
 </script>
 {% endblock %}

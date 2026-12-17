@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Progres - Smart Coach{% endblock %}
+{% block title %}Poids &amp; Bilan - Smart Coach{% endblock %}
 {% block content %}
 
 {% if bundle.plateau.plateau %}
@@ -8,36 +8,30 @@
 </div>
 {% endif %}
 
-{# A cut whose weight does not move: why, from the data, ranked. It
-   says what the recalibration banner would, so that one stays hidden. #}
 {% if stall %}
-<section class="card p-5" style="border-color: var(--warning);">
-  <h2 class="font-semibold">Pourquoi ton poids ne bouge pas</h2>
-  <p class="text-sm mt-1" style="color: var(--text-secondary);">
-    Sur 4 semaines : <strong>{{ '%+.2f'|format(stall.weekly_kg) }} kg par semaine</strong>, pour un objectif de
-    {{ '%+.2f'|format(stall.goal_kg) }}.
-    {% if stall.few_weigh_ins %}<span style="color: var(--muted);">Seulement {{ stall.weigh_days }} pesées : pèse-toi chaque matin, le constat sera plus sûr.</span>{% endif %}
+<section class="card p-5 sm:p-6" style="border-color: var(--warning);">
+  <h2 class="card-title text-base">{{ icon('scale', 18) }} Pourquoi ton poids ne bouge pas</h2>
+  <p class="text-sm mt-1.5" style="color: var(--text-secondary);">
+    Sur 4 semaines : <strong>{{ '%+.2f'|format(stall.weekly_kg) }} kg par semaine</strong>, pour un objectif de {{ '%+.2f'|format(stall.goal_kg) }}.
+    {% if stall.few_weigh_ins %}<span style="color: var(--muted);">Seulement {{ stall.weigh_days }} pesées : pèse-toi chaque matin.</span>{% endif %}
   </p>
   {% if stall.observed %}
-  <div class="rounded-lg p-3 mt-3 text-sm" style="background: var(--surface-2);">
-    <p>Tu notes en moyenne <strong>{{ stall.observed.intake_kcal }} kcal</strong> par jour et ton poids bouge de
-      {{ '%+.2f'|format(stall.observed.weekly_kg) }} kg par semaine : ton corps dépense donc environ
-      <strong>{{ stall.observed.tdee_kcal }} kcal</strong> par jour, <em>tels que tu notes</em>.</p>
-    <p class="mt-1.5">Pour perdre {{ '%g'|format(-stall.goal_kg) }} kg par semaine, vise
-      <strong style="color: var(--accent-text);">{{ stall.logged_target_kcal }} kcal notées par jour</strong> en moyenne
-      ({{ stall.observed.tdee_kcal }} − {{ stall.deficit_kcal }}).
-      Ce chiffre marche même si le journal ou la montre se trompent, tant que tu notes de la même façon.
+  <div class="rounded-2xl p-4 mt-3 text-sm sc-tile">
+    <p>Tu notes en moyenne <strong>{{ stall.observed.intake_kcal }} kcal</strong>/j et ton poids bouge de {{ '%+.2f'|format(stall.observed.weekly_kg) }} kg/sem : dépense réelle estimée à <strong>{{ stall.observed.tdee_kcal }} kcal/j</strong> <em>tels que tu notes</em>.</p>
+    <p class="mt-1.5">Pour perdre {{ '%g'|format(-stall.goal_kg) }} kg/sem, vise
+      <strong style="color: var(--accent-text);">{{ stall.logged_target_kcal }} kcal notées/j</strong> ({{ stall.observed.tdee_kcal }} − {{ stall.deficit_kcal }}).
       {% if targets.calorie_target_kcal and stall.logged_target_kcal < targets.calorie_target_kcal - 50 %}Ton objectif actuel ({{ targets.calorie_target_kcal }}) est trop haut d'autant.{% endif %}</p>
   </div>
   {% endif %}
   {% if stall.reasons %}
-  <p class="caption mt-4">Les raisons, de la plus probable à la moins probable</p>
-  <ol class="mt-2 space-y-3">
+  <p class="caption mt-4">Les causes les plus probables</p>
+  <ol class="mt-2.5 space-y-3">
     {% for r in stall.reasons %}
     <li class="flex gap-3">
-      <span class="num font-semibold shrink-0 self-start w-6 h-6 rounded-full grid place-items-center text-xs" style="background: {{ 'var(--good)' if r.good else 'var(--surface-2)' }}; color: {{ 'var(--surface-1-solid)' if r.good else 'var(--text-primary)' }};">{{ loop.index }}</span>
+      <span class="num font-semibold shrink-0 self-start w-6 h-6 rounded-full grid place-items-center text-xs"
+            style="background: {{ 'var(--good)' if r.good else 'var(--well)' }}; color: {{ 'var(--on-accent)' if r.good else 'var(--text-primary)' }}; border: 1px solid var(--border);">{{ loop.index }}</span>
       <div class="min-w-0">
-        <p class="text-sm font-medium">{{ r.title }}{% if not r.good and r.kcal %} <span class="text-xs font-normal num" style="color: var(--muted);">· ≈ {{ r.kcal }} kcal par jour</span>{% endif %}</p>
+        <p class="text-sm font-medium">{{ r.title }}{% if not r.good and r.kcal %} <span class="text-xs font-normal num" style="color: var(--muted);">· ≈ {{ r.kcal }} kcal/j</span>{% endif %}</p>
         <p class="text-xs mt-0.5" style="color: var(--text-secondary);">{{ r.evidence }}</p>
         <p class="text-xs mt-0.5"><span style="color: var(--accent-text);">À faire :</span> {{ r.action }}</p>
       </div>
@@ -45,515 +39,291 @@
     {% endfor %}
   </ol>
   {% else %}
-  <p class="text-sm mt-3" style="color: var(--text-secondary);">Rien d'autre ne ressort des données : le journal est régulier et sous l'objectif. L'écart vient alors de ce qui n'y apparaît pas (quantités estimées à l'œil, huile, boissons) : deux semaines à tout peser le diront.</p>
+  <p class="text-sm mt-3" style="color: var(--text-secondary);">Le journal est régulier et sous l'objectif ; l'écart vient probablement d'éléments non notés (huile, sauces, boissons).</p>
   {% endif %}
-  <p class="text-[11px] mt-3" style="color: var(--muted);">Les kcal par raison sont des estimations pour les classer, pas des mesures. Ce sont des pistes sur l'alimentation, le mouvement et le sommeil ; si le poids ne bouge pas malgré tout, un avis médical a du sens.</p>
+  <p class="text-[11px] mt-3" style="color: var(--muted);">Estimations comportementales indicatives ; un avis médical reste recommandé si le plateau persiste.</p>
 </section>
 {% endif %}
 
 {% set recal = bundle.recalibration %}
 {% if not stall and (recal.flagged or recal.cause == 'intake') %}
-<div class="card p-4" style="border-color: var(--accent-text);">
+<div class="card p-4" style="border-color: var(--accent);">
   <p class="text-sm font-medium" style="color: var(--accent-text);">
-    Rythme réel {{ '%+.2f'|format(recal.actual_weekly_kg) }} kg/sem pour un objectif de
-    {{ '%+.2f'|format(recal.target_weekly_kg) }} kg/sem.
+    Rythme réel {{ '%+.2f'|format(recal.actual_weekly_kg) }} kg/sem pour un objectif de {{ '%+.2f'|format(recal.target_weekly_kg) }} kg/sem.
     {% if recal.flagged %}
-    Objectif calories à ajuster de {{ '%+d'|format(recal.suggested_daily_calorie_adjustment_kcal) }} kcal/jour{% if recal.needed_target_kcal %}, soit {{ recal.needed_target_kcal }} kcal{% endif %}.
+    Objectif calories à ajuster de {{ '%+d'|format(recal.suggested_daily_calorie_adjustment_kcal) }} kcal/j{% if recal.needed_target_kcal %}, soit {{ recal.needed_target_kcal }} kcal{% endif %}.
     {% else %}
-    Ton objectif ({{ recal.target_kcal }} kcal) est le bon : le calcul donne {{ recal.needed_target_kcal }} kcal.
-    L'écart vient de l'assiette : {{ recal.intake_kcal }} kcal notées par jour en moyenne,
-    soit {{ '%+d'|format(recal.intake_over_kcal) }} kcal par rapport à l'objectif.
+    Ton objectif ({{ recal.target_kcal }} kcal) est bon : l'écart vient de l'assiette ({{ recal.intake_kcal }} kcal/j notées, soit {{ '%+d'|format(recal.intake_over_kcal) }} kcal).
     {% endif %}
   </p>
   {% if recal.needed_target_kcal %}
   <p class="text-xs mt-1" style="color: var(--muted);">
-    Calcul : ce que tu notes et ce que fait ta balance sur 4 semaines donnent ta vraie dépense
-    ({{ observed.tdee_kcal if observed else '?' }} kcal), puis {{ '%+d'|format((recal.target_weekly_kg * 7700 / 7) | round | int) }} kcal par jour pour ton rythme visé.
+    Calcul : dépense observée sur 4 sem. ({{ observed.tdee_kcal if observed else '?' }} kcal) puis {{ '%+d'|format((recal.target_weekly_kg * 7700 / 7) | round | int) }} kcal/j.
   </p>
   {% endif %}
-  {# The rate above is smoothed over weeks; a single recent weigh-in
-     moving the other way is not a contradiction, it just needs
-     saying -- this is the exact confusion a naked "-0.18 kg/sem"
-     next to a scale that just went up caused. #}
   {% set rs = bundle.weight_progression.recent_step %}
   {% if rs and (rs.change > 0) != (recal.actual_weekly_kg > 0) %}
-  <p class="text-xs mt-1" style="color: var(--muted);">
-    (derniere pesee {{ '%+.2f'|format(rs.change) }} kg sur {{ rs.days }} jours --
-    n'annule pas la tendance ci-dessus, une pesee reste bruitee)
-  </p>
+  <p class="text-xs mt-1" style="color: var(--muted);">(dernière pesée {{ '%+.2f'|format(rs.change) }} kg sur {{ rs.days }} j — n'annule pas la tendance)</p>
   {% endif %}
 </div>
 {% endif %}
 
-{% if targets.calorie_target_kcal %}
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-1">Objectif calories : {{ targets.calorie_target_kcal }} kcal{% if targets.calorie_source == 'fixed' %} <span class="text-xs font-normal" style="color: var(--muted);">· fixé à la main (Réglages){% if targets.computed_calorie_target_kcal %} ; le calcul automatique donnerait {{ targets.computed_calorie_target_kcal }} kcal{% endif %}</span>{% endif %}</h2>
-  {% if targets.tdee_estimate_kcal %}
-  <p class="text-xs" style="color: var(--text-secondary);">
-    {% if targets.tdee_source == 'observed' %}
-    Pas de dépense comptée par la montre : l'objectif part de ce que montre ta balance
-    ({{ targets.tdee_estimate_kcal }} kcal par jour).
-    {% elif targets.tdee_method == 'formule' %}
-    Il part d'une dépense calculée <strong>sans la montre</strong> : métabolisme de base
-    (taille, âge, sexe, poids) × ton activité au quotidien, sport non compté, soit
-    {{ targets.tdee_estimate_kcal }} kcal par jour, moins le déficit pour ton rythme visé
-    (<a href="/settings" class="link">Réglages</a>).
-    {% elif targets.tdee_method == 'bmr_actif' %}
-    Il part de ton métabolisme de base + les calories actives de la montre hors séances,
-    soit {{ targets.tdee_estimate_kcal }} kcal par jour, moins le déficit pour ton rythme visé.
-    {% else %}
-    Il part de ta dépense comptée par la montre <strong>sans les séances</strong> :
-    {{ targets.tdee_estimate_kcal }} kcal par jour{% if targets.exercise_kcal_excluded %}
-    ({{ targets.exercise_kcal_excluded }} kcal de sport par jour en moyenne laissés de côté :
-    la montre les surestime, et ne pas les « remanger » garde une marge){% endif %},
-    moins le déficit pour ton rythme visé.
-    {% endif %}
-  </p>
-  {% endif %}
-  {% set current = targets.tdee_method if targets.calorie_source != 'fixed' else '' %}
-  {% set cls = 'mt-2' %}
-{% if by_method %}
-  <div class="grid grid-cols-2 gap-2 {{ cls }}">
-    {% for key, label in [('montre', 'Avec la montre'), ('formule', 'Sans la montre')] %}
-    {% set m = by_method.get(key) %}
-    <div class="rounded-lg p-2.5 text-xs" style="background: var(--surface-2);{% if current == key %} outline: 2px solid var(--accent);{% endif %}">
-      <p class="caption">{{ label }}{% if current == key %} · utilisée{% endif %}</p>
-      {% if m %}
-      <p class="mt-1"><span class="num font-semibold text-sm" style="color: var(--text-primary);">{{ m.target_kcal }} kcal</span> d'objectif</p>
-      <p style="color: var(--muted);">pour {{ m.tdee_kcal }} kcal de dépense{{ ' hors séances' if key == 'montre' else '' }}</p>
-      {% else %}
-      <p class="mt-1" style="color: var(--muted);">{{ 'pas de dépense de la montre sur 7 jours' if key == 'montre' else 'il manque la taille, l\'âge ou le sexe' }}</p>
-      {% endif %}
-    </div>
-    {% endfor %}
-  </div>
-{% endif %}
-  {% if observed %}
-  <p class="text-xs mt-1.5" style="color: var(--muted);">
-    Pour comparer : sur 4 semaines tu as noté en moyenne {{ observed.intake_kcal }} kcal
-    ({{ observed.days }} jours) et ton poids a bougé de {{ '%+.2f'|format(observed.weekly_kg) }} kg
-    par semaine, ce qui donnerait environ {{ observed.tdee_kcal }} kcal de dépense, tels que tu notes.
-    {% if targets.tdee_estimate_kcal and observed.tdee_kcal < targets.tdee_estimate_kcal - 200 %}Un écart pareil vient le plus souvent
-    d'un journal incomplet (huile, boissons, grignotages) ou d'eau sur la balance.{% endif %}
-  </p>
-  {% endif %}
-</div>
-{% endif %}
-
-{% set nutrition_y = bundle.nutrition_yesterday %}
-{% set gap = nutrition_y.gap %}
-{% if gap %}
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-2">Nutrition d'hier vs objectif</h2>
-  {# A gap measured against a day the export never carried, or one
-     logged too thinly to believe, is not a deficit -- say so instead
-     of colouring it red. Hydration keeps its own row either way: it
-     comes from its own records. #}
-  {% if nutrition_y.data_missing %}
-  {% set nf = nutrition_y.nutrition_fallback %}
-  {% if nf %}
-  <p class="text-sm mb-2" style="color: var(--muted);">
-    Repas d'hier pas encore synchronise. Avant-hier ({{ nf.date }}) :
-    {{ nf.actual.calories_kcal }} kcal, {{ nf.actual.protein_g }}g de
-    proteines.
-  </p>
-  {% else %}
-  <p class="text-sm mb-2" style="color: var(--muted);">
-    L'export du telephone ne couvre pas cette journee : donnees
-    manquantes, pas un jeune.
-  </p>
-  {% endif %}
-  {% elif nutrition_y.log_looks_incomplete %}
-  <p class="text-sm mb-2" style="color: var(--muted);">
-    Journal d'hier trop incomplet pour en tirer un ecart fiable.
-  </p>
-  {% endif %}
-  <div class="grid grid-cols-2 gap-2 text-sm">
-    {% if not nutrition_y.log_looks_incomplete %}
-    {% if gap.calories_kcal is defined %}
-    <div class="flex justify-between"><span style="color: var(--muted);">Calories</span>
-      <span class="font-medium" style="color: {{ 'var(--critical)' if gap.calories_kcal < 0 else 'var(--text-primary)' }};">{{ '%+.0f'|format(-gap.calories_kcal) }} kcal</span></div>
-    {% endif %}
-    {% if gap.protein_g is defined %}
-    <div class="flex justify-between"><span style="color: var(--muted);">Proteines</span>
-      <span class="font-medium" style="color: {{ 'var(--critical)' if gap.protein_g > 15 else 'var(--good)' }};">{{ '%+.0f'|format(-gap.protein_g) }} g</span></div>
-    {% endif %}
-    {% endif %}
-    {% if gap.hydration_ml is defined %}
-    <div class="flex justify-between"><span style="color: var(--muted);">Hydratation</span>
-      <span class="font-medium" style="color: {{ 'var(--critical)' if gap.hydration_ml > 300 else 'var(--good)' }};">{{ '%+.0f'|format(-gap.hydration_ml) }} ml</span></div>
-    {% elif nutrition_y.hydration_data_missing %}
-    {# Hydration syncs on its own schedule and can lag behind meals
-       by a day even when the rest of the log is current -- say so
-       rather than silently dropping the row with no explanation.
-       When a real reading exists for the day before, show it too:
-       this lag is structural (confirmed across exports days apart),
-       so "not synced yet" alone would mean this row goes blank
-       every single day. #}
-    <div class="flex justify-between"><span style="color: var(--muted);">Hydratation</span>
-      <span class="text-xs" style="color: var(--muted);">
-        {% if nutrition_y.hydration_fallback %}
-        avant-hier {{ (nutrition_y.hydration_fallback.actual_ml / 1000)|round(1) }}L
-        {% else %}
-        pas encore synchronisee
-        {% endif %}
-      </span></div>
-    {% endif %}
-    {% if gap.fat_g is defined and not nutrition_y.log_looks_incomplete %}
-    <div class="flex justify-between"><span style="color: var(--muted);">Lipides</span>
-      <span class="font-medium">{{ '%+.0f'|format(-gap.fat_g) }} g</span></div>
-    {% endif %}
-  </div>
-</div>
-{% endif %}
-
-<div class="grid grid-cols-2 gap-3">
+<!-- 5 KPI Bento Row -->
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
   <div class="card p-4 big-stat has-pop" tabindex="0" style="--metric-color: var(--blue);">
-    <div class="pop left" role="tooltip">Moyenne de tes pesées des 14 derniers jours, comparée aux 14 jours d'avant : une moyenne gomme l'eau et le repas de la veille.<br><span style="color: var(--muted);">La courbe : tes 28 dernières pesées.</span></div>
+    <div class="pop left" role="tooltip">Moyenne 14 derniers jours vs 14 précédents.</div>
     <p class="caption">Poids (14j)</p>
     {% if bundle.weight_trend_14d %}
-    <p class="text-2xl font-semibold mt-1 big-num">
-      {{ bundle.weight_trend_14d.current_avg }} kg
-    </p>
+    <p class="text-2xl font-semibold mt-1 big-num">{{ bundle.weight_trend_14d.current_avg }} kg</p>
     {% set wt = bundle.weight_trend_14d %}
     {% set sparse = [wt.current_days, wt.past_days] | min < 3 %}
     <p class="text-xs mt-0.5" style="color: {{ 'var(--muted)' if sparse else 'var(--good)' if wt.delta < 0 else 'var(--text-secondary)' }};">
-      {{ '%+.2f'|format(wt.delta) }} kg vs 14j précédents
+      {{ '%+.2f'|format(wt.delta) }} kg vs 14j préc.
     </p>
-    {# Two readings a fortnight apart look identical to fourteen here
-       without this line. #}
-    <p class="text-xs mt-0.5" style="color: var(--muted);">
-      {{ wt.current_days }}+{{ wt.past_days }} jours pesés{% if sparse %} : trop peu pour cette moyenne, fie-toi à la tendance ci-dessous{% endif %}
-    </p>
+    <p class="text-[11px] mt-0.5" style="color: var(--muted);">{{ wt.current_days }}+{{ wt.past_days }} pesées</p>
     {% else %}
-    <p class="text-sm mt-1" style="color: var(--muted);">Pas assez de donnees</p>
+    <p class="text-sm mt-1" style="color: var(--muted);">Pas assez de données</p>
     {% endif %}
-    {# The two senses of change, kept apart: a weigh-in is mostly
-       water and food in transit, the slope is the body. Shown
-       together so a heavy morning inside a steady loss reads as one. #}
     {% set wp = bundle.weight_progression %}
-    {% if wp.change is defined %}
-    <p class="text-xs mt-2 pt-2" style="color: var(--muted); border-top: 1px solid var(--border);">
-      Derniere pesee {{ wp.latest.value }} kg
-      ({{ '%+.2f'|format(wp.change) }} kg en
-      {{ wp.days_between }} jour{{ "s" if wp.days_between != 1 }})
-    </p>
-    {% endif %}
     {% if wp.per_week is defined %}
-    <p class="text-xs mt-0.5" style="color: {{ 'var(--good)' if wp.per_week < 0 else 'var(--text-secondary)' }};">
-      Tendance {{ '%+.2f'|format(wp.per_week) }} kg/sem sur {{ wp.readings }} pesees
-    </p>
-    {% endif %}
-    {# A third window on purpose: not the single latest step (mostly
-       noise) nor the full-window slope (mostly the past), but
-       specifically "this week" -- the span someone means when they
-       say they gained weight since Monday. #}
-    {% if wp.recent_step is defined %}
-    <p class="text-xs mt-0.5" style="color: var(--muted);">
-      Sur {{ wp.recent_step.days }}j : {{ '%+.2f'|format(wp.recent_step.change) }} kg
-    </p>
+    <p class="text-xs mt-1" style="color: {{ 'var(--good)' if wp.per_week < 0 else 'var(--text-secondary)' }};">Tendance {{ '%+.2f'|format(wp.per_week) }} kg/sem</p>
     {% endif %}
     {{ sparkline(weight_values[-28:]) if weight_values is defined else '' }}
   </div>
+
   <div class="card p-4 big-stat has-pop" tabindex="0" style="--metric-color: var(--orange);">
-    <div class="pop left" role="tooltip">Ce que tu as mangé moins ta dépense sans le sport (la même base que ton objectif calories), en moyenne par jour noté. Négatif = déficit.<br>La ligne « selon ta balance » est le déficit que ton poids montre vraiment.<br><span style="color: var(--muted);">La courbe : la balance de chaque jour.</span></div>
-    <p class="caption">Balance calorique (7j)</p>
+    <div class="pop" role="tooltip">Apport moins dépense hors sport sur 7 jours.</div>
+    <p class="caption">Balance cal. (7j)</p>
     {% if bundle.calorie_balance_7d %}
-    <p class="text-2xl font-semibold mt-1 big-num">
-      {{ '%+d'|format(bundle.calorie_balance_7d.avg_balance_kcal) }} kcal/j
-    </p>
-    <p class="text-xs mt-0.5" style="color: var(--muted);">
-      hors sport · {{ bundle.calorie_balance_7d.days_logged }} jour{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }} noté{{ "s" if bundle.calorie_balance_7d.days_logged != 1 }}
-    </p>
+    <p class="text-2xl font-semibold mt-1 big-num">{{ '%+d'|format(bundle.calorie_balance_7d.avg_balance_kcal) }} <span class="metric-unit">kcal/j</span></p>
+    <p class="text-xs mt-0.5" style="color: var(--muted);">hors sport · {{ bundle.calorie_balance_7d.days_logged }} j</p>
     {% if observed %}
-    <p class="text-xs mt-0.5" style="color: var(--text-secondary);">
-      selon ta balance : {{ '%+d'|format((observed.weekly_kg * 7700 / 7) | round | int) }} kcal/j (4 sem.)
-    </p>
+    <p class="text-[11px] mt-0.5" style="color: var(--text-secondary);">balance : {{ '%+d'|format((observed.weekly_kg * 7700 / 7) | round | int) }} kcal/j</p>
     {% endif %}
     {% else %}
-    <p class="text-sm mt-1" style="color: var(--muted);">Pas encore de nutrition loguee</p>
+    <p class="text-sm mt-1" style="color: var(--muted);">Pas de nutrition loguée</p>
     {% endif %}
     {{ sparkline(calorie_values[-7:]) if calorie_values is defined else '' }}
   </div>
+
   <div class="card p-4 big-stat has-pop" tabindex="0" style="--metric-color: var(--aqua);">
-    <div class="pop left" role="tooltip">Protéines par jour sur la semaine. Assez de protéines, c'est ce qui garde le muscle pendant que le poids baisse.<br><span style="color: var(--muted);">La courbe : jour par jour.</span></div>
-    <p class="caption">Proteines (7j)</p>
+    <div class="pop" role="tooltip">Protéines quotidiennes sur 7 jours.</div>
+    <p class="caption">Protéines (7j)</p>
     {% if bundle.protein_7d %}
-    <p class="text-2xl font-semibold mt-1 big-num">{{ bundle.protein_7d.avg_protein_g }} g/j</p>
+    <p class="text-2xl font-semibold mt-1 big-num">{{ bundle.protein_7d.avg_protein_g }} <span class="metric-unit">g/j</span></p>
     {% if bundle.protein_7d.target_g %}
     <p class="text-xs mt-0.5" style="color: var(--muted);">objectif {{ bundle.protein_7d.target_g }} g/j</p>
     {% endif %}
     {% else %}
-    <p class="text-sm mt-1" style="color: var(--muted);">Pas encore de nutrition loguee</p>
+    <p class="text-sm mt-1" style="color: var(--muted);">Pas de nutrition loguée</p>
     {% endif %}
     {{ sparkline(protein_values[-7:]) if protein_values is defined else '' }}
   </div>
+
   <div class="card p-4 big-stat has-pop" tabindex="0" style="--metric-color: var(--magenta);">
-    <div class="pop left" role="tooltip">Moyenne des 28 derniers jours de la balance, comparée aux 28 d'avant. Les balances à impédance varient beaucoup d'un jour à l'autre : seule la tendance compte.</div>
+    <div class="pop" role="tooltip">Moyenne 28 jours de la balance à impédance.</div>
     <p class="caption">Masse grasse (28j)</p>
     {% if bundle.body_fat_trend_28d %}
     <p class="text-2xl font-semibold mt-1 big-num">{{ bundle.body_fat_trend_28d.current_avg }} %</p>
     <p class="text-xs mt-0.5" style="color: {{ 'var(--good)' if bundle.body_fat_trend_28d.delta < 0 else 'var(--text-secondary)' }};">
-      {{ '%+.2f'|format(bundle.body_fat_trend_28d.delta) }} pt vs periode precedente
+      {{ '%+.2f'|format(bundle.body_fat_trend_28d.delta) }} pt vs 28j préc.
     </p>
     {% else %}
-    <p class="text-sm mt-1" style="color: var(--muted);">Pas assez de donnees</p>
+    <p class="text-sm mt-1" style="color: var(--muted);">Pas assez de données</p>
     {% endif %}
   </div>
-  <div class="card p-4 big-stat has-pop" tabindex="0" style="--metric-color: var(--green);">
-    <div class="pop left" role="tooltip">Tout ce qui n'est pas de la graisse (muscle, eau, os). Si elle tient pendant que le poids baisse, tu perds bien de la graisse et pas du muscle.</div>
+
+  <div class="card p-4 big-stat has-pop col-span-2 sm:col-span-1" tabindex="0" style="--metric-color: var(--green);">
+    <div class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">Masse hors graisse : si elle tient, le muscle est préservé.</div>
     <p class="caption">Masse maigre (28j)</p>
     {% if bundle.lean_mass_trend_28d %}
     <p class="text-2xl font-semibold mt-1 big-num">{{ bundle.lean_mass_trend_28d.current_avg }} kg</p>
     <p class="text-xs mt-0.5" style="color: {{ 'var(--good)' if bundle.lean_mass_trend_28d.delta >= 0 else 'var(--critical)' }};">
-      {{ '%+.2f'|format(bundle.lean_mass_trend_28d.delta) }} kg -- {{ "muscle maintenu" if bundle.lean_mass_trend_28d.delta >= 0 else "attention muscle" }}
+      {{ '%+.2f'|format(bundle.lean_mass_trend_28d.delta) }} kg · {{ "muscle maintenu" if bundle.lean_mass_trend_28d.delta >= 0 else "attention muscle" }}
     </p>
     {% else %}
-    <p class="text-sm mt-1" style="color: var(--muted);">Pas assez de donnees</p>
+    <p class="text-sm mt-1" style="color: var(--muted);">Pas assez de données</p>
     {% endif %}
   </div>
 </div>
 
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-3">Poids -- 90 jours</h2>
-  <div style="height: 220px;"><canvas id="weightChart"></canvas></div>
-</div>
-
-<div class="card p-4">
-  <h2 class="font-semibold text-sm">Balance calorique -- 30 jours</h2>
-  <p class="text-xs mt-0.5 mb-3" style="color: var(--muted);">
-    Ce que tu as noté moins ta dépense <strong>sans le sport</strong>, sur la même base que ton
-    objectif calories{% if planned_balance < 0 %} ; la ligne : le déficit visé ({{ planned_balance }} kcal par jour){% endif %}.
-  </p>
-  <div style="height: 220px;"><canvas id="calorieChart"></canvas></div>
-  {# The check that explains a flat weight: what the scale says the day
-     costs, against the estimate the bars use. #}
-  {% if observed and targets.tdee_estimate_kcal %}
-  {% set gap = targets.tdee_estimate_kcal - observed.tdee_kcal %}
-  <p class="text-xs mt-3" style="color: var(--text-secondary);">
-    Contrôle par la balance : sur 4 semaines tu as noté {{ observed.intake_kcal }} kcal par jour et ton
-    poids a bougé de {{ '%+.2f'|format(observed.weekly_kg) }} kg par semaine. Ton corps dépense donc environ
-    <strong>{{ observed.tdee_kcal }} kcal</strong> par jour, tels que tu notes,
-    {% if gap > 150 %}soit <strong>{{ gap }} kcal de moins</strong> que l'estimation ({{ targets.tdee_estimate_kcal }}).
-    Les barres vertes surestiment donc ton déficit d'autant : soit le journal oublie environ {{ gap }} kcal
-    par jour (huile, sauces, boissons, grignotages, jours non notés en entier), soit la montre compte
-    large, le plus souvent un peu des deux.
-    {% elif gap < -150 %}soit {{ -gap }} kcal de plus que l'estimation ({{ targets.tdee_estimate_kcal }}) :
-    ton vrai déficit est plus grand que ce que montrent les barres.
-    {% else %}proche de l'estimation ({{ targets.tdee_estimate_kcal }}) : les barres sont fiables.{% endif %}
-  </p>
-  {% endif %}
-</div>
-
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-3">Proteines -- 30 jours</h2>
-  <div style="height: 220px;"><canvas id="proteinChart"></canvas></div>
-</div>
-
-{# Per exercise type: the last session against the one before it, and
-   the direction over the window. Each delta carries which way counts
-   as progress, so a falling heart rate reads green and a falling
-   duration does not. #}
-{% if bundle.effort_progression %}
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-3">Seances -- derniere vs precedente</h2>
-  <div class="space-y-3">
-    {% for label, entry in bundle.effort_progression.items() %}
-    <div>
-      <div class="flex justify-between items-baseline">
-        <span class="text-sm font-medium">{{ label|replace("_", " ") }}</span>
-        <span class="text-xs" style="color: var(--muted);">
-          {{ entry.sessions }} seance{{ "s" if entry.sessions != 1 }}
-          sur {{ entry.window_days }}j
-        </span>
-      </div>
-      {% if entry.change is defined %}
-      <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-xs">
-        {% for field, move in entry.change.items() %}
-        {% set better = (move.delta > 0) if move.direction == 'higher_is_more_work' else (move.delta < 0) %}
-        <span style="color: {{ 'var(--good)' if better and move.delta != 0 else ('var(--muted)' if move.delta == 0 else 'var(--text-secondary)') }};">
-          {{ field|replace("_", " ") }} {{ '%+g'|format(move.delta) }}
-        </span>
-        {% endfor %}
-        <span style="color: var(--muted);">
-          vs il y a {{ entry.days_between }} jour{{ "s" if entry.days_between != 1 }}
-        </span>
-      </div>
+<!-- Yesterday's Gap & TDEE Watch vs Formula Explainer -->
+<div class="sc-grid-2">
+  {% set nutrition_y = bundle.nutrition_yesterday %}
+  {% set gap = nutrition_y.gap %}
+  {% if gap %}
+  <section class="card p-5">
+    <h2 class="card-title mb-2">{{ icon('flame', 16) }} Nutrition d'hier vs objectif</h2>
+    {% if nutrition_y.data_missing %}
+      {% set nf = nutrition_y.nutrition_fallback %}
+      {% if nf %}
+      <p class="text-xs mb-2.5" style="color: var(--muted);">Repas d'hier pas encore synchronisé. Avant-hier ({{ nf.date }}) : {{ nf.actual.calories_kcal }} kcal, {{ nf.actual.protein_g }} g prot.</p>
       {% else %}
-      <p class="text-xs mt-1" style="color: var(--muted);">
-        Premiere seance de ce type -- rien a comparer.
-      </p>
+      <p class="text-xs mb-2.5" style="color: var(--muted);">Export téléphone incomplet : données manquantes, pas un jeûne.</p>
       {% endif %}
-      {% if entry.per_week is defined %}
-      <p class="text-xs mt-1" style="color: var(--muted);">
-        Tendance/sem :
-        {% for field, slope in entry.per_week.items() %}{{ field|replace("_", " ") }} {{ '%+g'|format(slope) }}{{ ", " if not loop.last }}{% endfor %}
-      </p>
-      {% endif %}
-    </div>
-    {% endfor %}
-  </div>
-</div>
-{% endif %}
-
-{# What each session asked for, per type: the latest against about four
-   weeks before, then every session. #}
-{% macro history_item(r) %}
-{% set snap = r.snapshot %}
-    <li class="py-2" style="border-color: var(--border);">
-      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        <span class="num text-xs w-12 shrink-0" style="color: var(--muted);">{{ r.date[8:10] }}/{{ r.date[5:7] }}</span>
-        <span class="font-medium">niveau {{ r.level }}</span>
-        {% if r.rating %}<span class="badge" style="--badge: var({{ '--accent' if r.rating == 'bien' else ('--orange' if r.rating == 'trop dur' else '--blue') }});">{{ r.rating }}</span>{% endif %}
-        {% if not r.planned %}<span class="badge" style="--badge: var(--muted);">hors plan</span>{% endif %}
-        {% if r.done == 'unknown' %}<span class="text-xs" style="color: var(--muted);">aucune activité enregistrée</span>{% endif %}
+    {% elif nutrition_y.log_looks_incomplete %}
+      <p class="text-xs mb-2.5" style="color: var(--muted);">Journal d'hier trop incomplet pour calculer un écart fiable.</p>
+    {% endif %}
+    <div class="grid grid-cols-2 gap-2.5 text-sm">
+      {% if not nutrition_y.log_looks_incomplete and gap.calories_kcal is defined %}
+      <div class="sc-tile p-3 flex justify-between items-center">
+        <span class="text-xs" style="color: var(--muted);">Calories</span>
+        <span class="font-semibold num" style="color: {{ 'var(--critical)' if gap.calories_kcal < 0 else 'var(--text-primary)' }};">{{ '%+.0f'|format(-gap.calories_kcal) }} kcal</span>
       </div>
-      <p class="text-xs mt-0.5 ml-14" style="color: var(--text-secondary);">
-        {% if snap.moves is defined %}
-        {{ snap.rounds }} tour{{ 's' if snap.rounds != 1 }}{% if snap.duration_min %} · {{ snap.duration_min }} min prévues{% endif %}{% if r.minutes %} · {{ r.minutes }} min faites{% endif %}
-        {% if r.totals.reps %} · {{ r.totals.reps }} reps{% endif %}{% if r.totals.work_sec %} · {{ r.totals.work_sec }} s d'effort{% endif %}
-        <br><span style="color: var(--muted);">{% for m in snap.moves %}{{ m.name }} {{ m.amount }}{{ ' s' if m.unit == 's' }}{{ '/jambe' if m.per_leg }}{{ ' · ' if not loop.last }}{% endfor %}{% for m in snap.after %}{{ ' · ' if loop.first }}à la fin : {{ m.name }} {{ m.amount }}{{ ' s' if m.unit == 's' }}{% endfor %}</span>
-        {% else %}
-        {{ '%g' % snap.speed_kmh }} km/h · pente {{ '%g' % snap.incline_pct }} % · {{ snap.duration_min }} min{% if r.minutes %} · {{ r.minutes }} min faites{% endif %}
-        {% endif %}
-        {% if r.approx %}<span style="color: var(--muted);"> · reconstruit*</span>{% endif %}
-      </p>
-    </li>
-{% endmacro %}
-{% if history_types %}
-<div class="card p-4" id="historique">
-  <h2 class="font-semibold text-sm mb-2">Historique par séance</h2>
-  <nav class="seg mb-3" aria-label="Type de séance">
-    {% for t in history_types %}
-    <a href="/progress?seance={{ t }}#historique" aria-current="{{ 'true' if t == history_type else 'false' }}">{{ session_label_fr.get(t, t) }}</a>
-    {% endfor %}
-  </nav>
-
-  {% if history_compare %}
-  {% set c = history_compare %}
-  <p class="caption mb-1.5">Il y a {{ c.days }} jours ({{ c.then_date[8:10] }}/{{ c.then_date[5:7] }}) → dernière ({{ c.now_date[8:10] }}/{{ c.now_date[5:7] }})</p>
-  <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-    {% for label, f in c.fields.items() %}
-    <div class="metric" style="--metric-color: var({{ '--good' if f.delta > 0 else '--muted' }});">
-      <p class="caption">{{ label }}</p>
-      <p class="metric-value" style="font-size: 1.05rem;">{{ '%g' % f.then }} → {{ '%g' % f.now }}</p>
-      <p class="text-xs num" style="color: {{ 'var(--good)' if f.delta > 0 else ('var(--muted)' if f.delta == 0 else 'var(--text-secondary)') }};">{{ '%+g' % f.delta if f.delta else 'pareil' }}</p>
+      {% endif %}
+      {% if not nutrition_y.log_looks_incomplete and gap.protein_g is defined %}
+      <div class="sc-tile p-3 flex justify-between items-center">
+        <span class="text-xs" style="color: var(--muted);">Protéines</span>
+        <span class="font-semibold num" style="color: {{ 'var(--critical)' if gap.protein_g > 15 else 'var(--good)' }};">{{ '%+.0f'|format(-gap.protein_g) }} g</span>
+      </div>
+      {% endif %}
+      {% if gap.hydration_ml is defined %}
+      <div class="sc-tile p-3 flex justify-between items-center">
+        <span class="text-xs" style="color: var(--muted);">Hydratation</span>
+        <span class="font-semibold num" style="color: {{ 'var(--critical)' if gap.hydration_ml > 300 else 'var(--good)' }};">{{ '%+.0f'|format(-gap.hydration_ml) }} ml</span>
+      </div>
+      {% elif nutrition_y.hydration_data_missing %}
+      <div class="sc-tile p-3 flex justify-between items-center">
+        <span class="text-xs" style="color: var(--muted);">Hydratation</span>
+        <span class="text-xs" style="color: var(--muted);">{% if nutrition_y.hydration_fallback %}avant-hier {{ (nutrition_y.hydration_fallback.actual_ml / 1000)|round(1) }} L{% else %}non synchro{% endif %}</span>
+      </div>
+      {% endif %}
+      {% if not nutrition_y.log_looks_incomplete and gap.fat_g is defined %}
+      <div class="sc-tile p-3 flex justify-between items-center">
+        <span class="text-xs" style="color: var(--muted);">Lipides</span>
+        <span class="font-semibold num">{{ '%+.0f'|format(-gap.fat_g) }} g</span>
+      </div>
+      {% endif %}
     </div>
-    {% endfor %}
-  </div>
-  {% if c.moves %}
-  <ul class="text-xs mt-2 space-y-0.5" style="color: var(--text-secondary);">
-    {% for m in c.moves %}
-    <li>{% if m.new %}<span style="color: var(--good);">nouveau</span> · {{ m.name }} {{ m.now }}{{ ' s' if m.unit == 's' }}
-      {% elif m.then_name %}{{ m.then_name }} {{ m.then }}{{ ' s' if m.unit == 's' }} → <span style="color: var(--good);">{{ m.name }}</span> {{ m.now }}{{ ' s' if m.unit == 's' }}
-      {% else %}{{ m.name }} {{ m.then }} → {{ m.now }}{{ ' s' if m.unit == 's' }}{% endif %}</li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-  {% if c.harder %}
-  <p class="text-xs mt-1.5" style="color: var(--muted);">En vert : passé à une version plus dure du mouvement. Moins de répétitions peut donc rester un progrès.</p>
-  {% endif %}
-  {% elif history_rows %}
-  <p class="text-xs mb-1" style="color: var(--muted);">Une seule séance pour l'instant -- la comparaison viendra avec la suivante.</p>
+  </section>
   {% endif %}
 
-  <ul class="divide-y mt-3" style="border-color: var(--border);">
-    {% for r in history_rows[:8] %}{{ history_item(r) }}{% endfor %}
-  </ul>
-  {% if history_rows | length > 8 %}
-  <details class="mt-1">
-    <summary class="cursor-pointer text-sm font-medium link">Séances plus anciennes ({{ history_rows[8:30] | length }})</summary>
-    <ul class="divide-y" style="border-color: var(--border);">
-      {% for r in history_rows[8:30] %}{{ history_item(r) }}{% endfor %}
-    </ul>
+  {% if targets.calorie_target_kcal %}
+  <details class="card p-5 fold">
+    <summary class="cursor-pointer list-none flex items-center justify-between gap-2">
+      <div>
+        <p class="caption">Calcul TDEE &amp; Cible</p>
+        <h2 class="text-sm font-semibold mt-0.5">Objectif calories : <span class="num">{{ targets.calorie_target_kcal }} kcal</span></h2>
+      </div>
+      <span class="fold-chevron">{{ icon('chevron-down', 15) }}</span>
+    </summary>
+    <div class="mt-3 space-y-2.5">
+      {% if targets.tdee_estimate_kcal %}
+      <p class="text-xs" style="color: var(--text-secondary);">
+        {% if targets.tdee_source == 'observed' %}L'objectif part de ta balance ({{ targets.tdee_estimate_kcal }} kcal/j).
+        {% elif targets.tdee_method == 'formule' %}Calcul sans montre : BMR × activité = {{ targets.tdee_estimate_kcal }} kcal/j moins ton déficit visé.
+        {% elif targets.tdee_method == 'bmr_actif' %}BMR + calories actives hors séances = {{ targets.tdee_estimate_kcal }} kcal/j moins ton déficit visé.
+        {% else %}Dépense montre hors séances = {{ targets.tdee_estimate_kcal }} kcal/j{% if targets.exercise_kcal_excluded %} ({{ targets.exercise_kcal_excluded }} kcal de sport exclus par marge){% endif %}, moins ton déficit visé.{% endif %}
+      </p>
+      {% endif %}
+      {% if by_method %}
+      {% set current = targets.tdee_method if targets.calorie_source != 'fixed' else '' %}
+      <div class="grid grid-cols-2 gap-2">
+        {% for key, label in [('montre', 'Avec la montre'), ('formule', 'Sans la montre')] %}
+        {% set m = by_method.get(key) %}
+        <div class="sc-tile p-2.5 text-xs" style="{% if current == key %}border: 1.5px solid var(--accent);{% endif %}">
+          <p class="caption">{{ label }}{% if current == key %} · active{% endif %}</p>
+          {% if m %}
+          <p class="mt-1"><span class="num font-semibold text-sm">{{ m.target_kcal }} kcal</span> d'objectif</p>
+          <p style="color: var(--muted);">dépense {{ m.tdee_kcal }} kcal</p>
+          {% else %}
+          <p class="mt-1" style="color: var(--muted);">données manquantes</p>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if observed %}
+      <p class="text-xs" style="color: var(--muted);">
+        Observé sur 4 sem. : {{ observed.intake_kcal }} kcal/j notées, {{ '%+.2f'|format(observed.weekly_kg) }} kg/sem → {{ observed.tdee_kcal }} kcal dépensés.
+      </p>
+      {% endif %}
+    </div>
   </details>
   {% endif %}
-  {% if history_rows[:30] | selectattr('approx') | list %}
-  <p class="text-xs mt-2" style="color: var(--muted);">* Séance d'avant l'historique, ou faite hors plan : reconstruite d'après le niveau, sans tes mouvements perso de l'époque.</p>
-  {% endif %}
 </div>
-{% endif %}
+
+<!-- Full-width 90d Weight Chart -->
+<section class="card p-5">
+  <div class="flex items-center justify-between gap-2 mb-3">
+    <h2 class="card-title">{{ icon('scale', 16) }} Poids — 90 jours</h2>
+    <a href="/muscles" class="text-xs link inline-flex items-center gap-1">Charge &amp; niveaux → Entraînement {{ icon('arrow-right', 12) }}</a>
+  </div>
+  <div style="height: 230px;"><canvas id="weightChart"></canvas></div>
+</section>
+
+<!-- 2-Col: Calorie Balance 30d + Protein 30d -->
+<div class="sc-grid-2">
+  <section class="card p-5">
+    <h2 class="card-title">{{ icon('flame', 16) }} Balance calorique — 30 jours</h2>
+    <p class="text-xs mt-1 mb-3" style="color: var(--muted);">
+      Noté moins dépense hors sport{% if planned_balance < 0 %} ; pointillés : déficit visé ({{ planned_balance }} kcal/j){% endif %}.
+    </p>
+    <div style="height: 210px;"><canvas id="calorieChart"></canvas></div>
+    {% if observed and targets.tdee_estimate_kcal %}
+    {% set gap = targets.tdee_estimate_kcal - observed.tdee_kcal %}
+    <p class="text-xs mt-3" style="color: var(--text-secondary);">
+      Contrôle balance (4 sem.) : dépense réelle ~<strong>{{ observed.tdee_kcal }} kcal/j</strong>
+      {% if gap > 150 %}({{ gap }} kcal sous l'estimation){% elif gap < -150 %}({{ -gap }} kcal au-dessus){% else %}(cohérent){% endif %}.
+    </p>
+    {% endif %}
+  </section>
+
+  <section class="card p-5">
+    <h2 class="card-title mb-3">{{ icon('trending-up', 16) }} Protéines — 30 jours</h2>
+    <div style="height: 210px;"><canvas id="proteinChart"></canvas></div>
+  </section>
+</div>
 
 {% endblock %}
 
 {% block scripts %}
-{% if level_history %}
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-2">Historique des niveaux</h2>
-  <ul class="text-xs space-y-2">
-    {% for row in level_history %}
-    <li class="flex gap-3">
-      <span class="shrink-0 w-20" style="color: var(--muted);">{{ row.local_date }}</span>
-      <span>
-        <span class="font-medium">{{ session_label_fr.get(row.session_type, row.session_type) }}</span>
-        {% if (row.tier or 'train') == 'train' %}
-        · niveau {{ row.level }}
-        {% if row.level_reason %}<br><span style="color: var(--text-secondary);">{{ row.level_reason }}</span>{% endif %}
-        {% else %}
-        · {{ 'repos' if row.tier == 'rest' else 'récupération' }}
-        {% if row.tier_reason %}<br><span style="color: var(--text-secondary);">{{ row.tier_reason }}</span>{% endif %}
-        {% endif %}
-      </span>
-    </li>
-    {% endfor %}
-  </ul>
-</div>
-{% endif %}
-
 <script>
-const css = getComputedStyle(document.documentElement);
-const grid = css.getPropertyValue('--grid');
-const muted = css.getPropertyValue('--muted');
-const good = css.getPropertyValue('--good'), critical = css.getPropertyValue('--critical');
-const [c1] = window.CHART_COLORS;
-const weightLabels = {{ weight_labels|tojson }};
-const targetWeight = {{ target_weight|tojson }};
+(() => {
+  const css = getComputedStyle(document.documentElement);
+  const grid = css.getPropertyValue('--grid').trim();
+  const muted = css.getPropertyValue('--muted').trim();
+  const good = css.getPropertyValue('--good').trim();
+  const critical = css.getPropertyValue('--critical').trim();
+  const [c1, c2] = window.CHART_COLORS;
+  const weightLabels = {{ weight_labels|tojson }};
+  const targetWeight = {{ target_weight|tojson }};
 
-new Chart(document.getElementById('weightChart'), {
-  type: 'line',
-  data: { labels: weightLabels, datasets: [
-    { label: 'Poids', data: {{ weight_values|tojson }}, borderColor: c1,
-      borderWidth: 2, pointRadius: 0, tension: 0.3, fill: false },
-    ...(targetWeight ? [{ label: 'Objectif',
-      data: weightLabels.map(() => Number(targetWeight)),
-      borderColor: muted, borderWidth: 1, borderDash: [4,4],
-      pointRadius: 0 }] : []),
-  ]},
-  options: { plugins: { legend: { display: !!targetWeight } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid } } } },
-});
+  new Chart(document.getElementById('weightChart'), {
+    type: 'line',
+    data: { labels: weightLabels, datasets: [
+      { label: 'Poids (kg)', data: {{ weight_values|tojson }}, borderColor: c1,
+        backgroundColor: c1 + '22', borderWidth: 2.2, pointRadius: 0, tension: 0.32, fill: true },
+      ...(targetWeight ? [{ label: 'Objectif',
+        data: weightLabels.map(() => Number(targetWeight)),
+        borderColor: muted, borderWidth: 1.2, borderDash: [4,4], pointRadius: 0 }] : []),
+    ]},
+    options: { plugins: { legend: { display: !!targetWeight } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } }, y: { grid: { color: grid } } } },
+  });
 
-const calorieValues = {{ calorie_values|tojson }};
-const plannedBalance = {{ planned_balance|default(0)|tojson }};
-new Chart(document.getElementById('calorieChart'), {
-  type: 'bar',
-  data: { labels: {{ calorie_labels|tojson }}, datasets: [{
-    data: calorieValues,
-    backgroundColor: calorieValues.map(v => v <= 0 ? good : critical),
-    borderRadius: 4, maxBarThickness: 14,
-  }, ...(plannedBalance < 0 ? [{ type: 'line', label: 'Visé',
-      data: calorieValues.map(() => plannedBalance), borderColor: muted,
-      borderWidth: 1, borderDash: [4,4], pointRadius: 0 }] : [])]},
-  options: { plugins: { legend: { display: false } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid } } } },
-});
+  const calLabels = {{ calorie_labels|tojson }};
+  const calValues = {{ calorie_values|tojson }};
+  const plannedBalance = {{ planned_balance|tojson }};
+  new Chart(document.getElementById('calorieChart'), {
+    type: 'bar',
+    data: { labels: calLabels, datasets: [
+      { data: calValues, backgroundColor: calValues.map(v => v >= 0 ? critical : good), borderRadius: 4, maxBarThickness: 12 },
+      ...(plannedBalance < 0 ? [{ type: 'line', data: calLabels.map(() => plannedBalance),
+        borderColor: muted, borderWidth: 1.2, borderDash: [4, 4], pointRadius: 0 }] : []),
+    ]},
+    options: { plugins: { legend: { display: false } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid } } } },
+  });
 
-const proteinLabels = {{ protein_labels|tojson }};
-const proteinTarget = {{ bundle.protein_7d.target_g|default(none)|tojson }};
-new Chart(document.getElementById('proteinChart'), {
-  type: 'bar',
-  data: { labels: proteinLabels, datasets: [
-    { data: {{ protein_values|tojson }}, backgroundColor: c1,
-      borderRadius: 4, maxBarThickness: 14 },
-    ...(proteinTarget ? [{ type: 'line', label: 'Objectif',
-      data: proteinLabels.map(() => proteinTarget), borderColor: muted,
-      borderWidth: 1, borderDash: [4,4], pointRadius: 0 }] : []),
-  ]},
-  options: { plugins: { legend: { display: false } },
-    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
-              y: { grid: { color: grid } } } },
-});
+  new Chart(document.getElementById('proteinChart'), {
+    type: 'bar',
+    data: { labels: {{ protein_labels|tojson }}, datasets: [
+      { label: 'Protéines (g)', data: {{ protein_values|tojson }}, backgroundColor: c2, borderRadius: 4, maxBarThickness: 12 },
+    ]},
+    options: { plugins: { legend: { display: false } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid }, suggestedMin: 0 } } },
+  });
+})();
 </script>
 {% endblock %}

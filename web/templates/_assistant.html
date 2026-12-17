@@ -1,44 +1,21 @@
-{# The coach chat, on every page (base.html). Talks to /assistant/chat,
-   which runs on the local model (assistant.py): nothing leaves the
-   server. The conversation lives in this browser only, per account
-   (localStorage, cleared on logout), and is sent back with each
-   question. #}
+{# The coach chat & command slide-over drawer (base.html). Talks to /assistant/chat,
+   which runs on the local model (assistant.py): nothing leaves the server.
+   The conversation lives in this browser only, per account (localStorage,
+   cleared on logout), and is sent back with each question.
+   Keep esc/inline/md and __scMarkdown untouched for tests/selfcheck_assistant.py. #}
 {% set a = assistant %}
 {% set fr = a.lang != 'en' %}
 <style>
-  #sc-chat-fab {
-    position: fixed; right: 1rem; z-index: 30;
-    bottom: calc(4.9rem + env(safe-area-inset-bottom));
-    width: 52px; height: 52px; border-radius: 999px;
-    display: flex; align-items: center; justify-content: center;
-    background: var(--accent); color: var(--on-accent);
-    box-shadow: 0 8px 24px rgba(0,0,0,0.28);
-  }
-  @media (min-width: 768px) { #sc-chat-fab { bottom: 1.5rem; right: 1.5rem; } }
-  #sc-chat {
-    position: fixed; inset: 0; z-index: 40; display: none;
-    flex-direction: column; background: var(--bg-0);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  #sc-chat.open { display: flex; }
-  @media (min-width: 768px) {
-    #sc-chat {
-      inset: auto 1.5rem 1.5rem auto; width: 400px;
-      height: min(640px, calc(100vh - 6rem)); border-radius: 16px;
-      border: 1px solid var(--border); background: var(--surface-1);
-      box-shadow: 0 18px 50px rgba(0,0,0,0.35); overflow: hidden;
-    }
-  }
   .sc-msgs { flex: 1; overflow-y: auto; padding: 1rem; display: flex;
     flex-direction: column; gap: 0.75rem; overscroll-behavior: contain; }
   .sc-msgs > * { flex-shrink: 0; }
-  .sc-bubble { max-width: 88%; padding: 0.6rem 0.8rem; border-radius: 14px;
+  .sc-bubble { max-width: 88%; padding: 0.65rem 0.9rem; border-radius: 18px;
     font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
   .sc-user { align-self: flex-end; background: var(--accent-soft);
-    color: var(--text-primary); border-bottom-right-radius: 4px;
+    color: var(--text-primary); border-bottom-right-radius: 5px;
     white-space: pre-wrap; }
-  .sc-bot { align-self: flex-start; background: var(--surface-2);
-    border-bottom-left-radius: 4px; }
+  .sc-bot { align-self: flex-start; background: var(--well);
+    border-bottom-left-radius: 5px; }
   .sc-bot p + p, .sc-bot p + ul, .sc-bot ul + p, .sc-bot p + ol,
   .sc-bot ol + p { margin-top: 0.5rem; }
   .sc-bot ul { list-style: disc; padding-left: 1.15rem; }
@@ -48,22 +25,22 @@
   .sc-bot pre { background: var(--grid); padding: 0.5rem; border-radius: 8px;
     overflow-x: auto; font-size: 0.78rem; margin-top: 0.5rem; }
   .sc-bot a { color: var(--accent-text); text-decoration: underline; }
-  .sc-err { align-self: stretch; font-size: 0.8rem; padding: 0.55rem 0.75rem;
-    border-radius: 10px; color: var(--critical);
-    background: color-mix(in srgb, var(--critical) 12%, transparent); }
+  .sc-err { align-self: stretch; font-size: 0.8rem; padding: 0.6rem 0.85rem;
+    border-radius: 14px; color: var(--critical);
+    background: var(--critical-soft); }
   .sc-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; align-self: flex-start;
     max-width: 92%; margin-top: -0.35rem; }
-  .sc-chip { font-size: 0.68rem; padding: 0.18rem 0.55rem; border-radius: 999px;
+  .sc-chip { font-size: 0.7rem; padding: 0.2rem 0.6rem; border-radius: 999px;
     color: var(--muted); border: 1px solid var(--border);
     display: inline-flex; align-items: center; gap: 0.3rem; }
   .sc-action { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent);
-    background: color-mix(in srgb, var(--good) 10%, transparent); font-weight: 600; }
+    background: var(--good-soft); font-weight: 600; }
   .sc-action.failed { color: var(--critical); border-color: color-mix(in srgb, var(--critical) 40%, transparent);
-    background: color-mix(in srgb, var(--critical) 10%, transparent); }
+    background: var(--critical-soft); }
   .sc-action button { text-decoration: underline; font-weight: 500; color: var(--text-secondary); }
-  .sc-suggest { text-align: left; font-size: 0.82rem; padding: 0.6rem 0.75rem;
-    border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2);
-    color: var(--text-secondary); }
+  .sc-suggest { text-align: left; font-size: 0.82rem; padding: 0.65rem 0.85rem;
+    border-radius: 14px; border: 1px solid var(--border); background: var(--well);
+    color: var(--text-secondary); cursor: pointer; transition: border-color 0.15s, color 0.15s; }
   .sc-suggest:hover { color: var(--text-primary); border-color: var(--accent); }
   .sc-dots span { display: inline-block; width: 6px; height: 6px; margin-right: 3px;
     border-radius: 999px; background: var(--muted); animation: sc-blink 1.2s infinite; }
@@ -74,32 +51,90 @@
   @media (min-width: 768px) { #sc-input { font-size: 0.875rem; } }
 </style>
 
-<button id="sc-chat-fab" type="button" data-assistant-open
-        aria-label="{{ 'Demander au coach' if fr else 'Ask the coach' }}"
-        title="{{ 'Demander au coach' if fr else 'Ask the coach' }}">
-  {{ icon('message', 22) }}
-</button>
-
-<section id="sc-chat" role="dialog" aria-modal="true" aria-labelledby="sc-chat-title">
-  <header class="flex items-center gap-2 px-4 h-14 shrink-0"
-          style="border-bottom: 1px solid var(--border); padding-top: env(safe-area-inset-top);">
-    <img src="/static/icon-192.png" width="26" height="26" alt="" style="border-radius: 8px;">
-    <div class="min-w-0 flex-1">
-      <h2 id="sc-chat-title" class="text-sm font-semibold leading-tight">
-        {{ 'Ton coach' if fr else 'Your coach' }}</h2>
-      <p class="text-[11px] leading-tight truncate" style="color: var(--muted);">
-        {{ 'Modèle local · tes données restent sur le serveur' if fr
-           else 'Local model · your data stays on the server' }}</p>
+<div id="sc-chat-backdrop" class="sc-backdrop"></div>
+<section id="sc-chat" class="sc-drawer" role="dialog" aria-modal="true" aria-labelledby="sc-chat-title">
+  <header class="flex items-center justify-between gap-2 px-5 h-16 shrink-0"
+          style="border-bottom: 1px solid var(--border);">
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+           style="background: var(--accent-soft); color: var(--accent-text);">
+        {{ icon('sparkles', 18) }}
+      </div>
+      <div class="min-w-0">
+        <h2 id="sc-chat-title" class="text-sm font-semibold leading-tight">
+          {{ 'Coach & Commande' if fr else 'Your coach' }}
+        </h2>
+        <p class="text-xs leading-tight truncate" style="color: var(--muted);">
+          {{ 'Modèle local · aucune donnée ne sort' if fr else 'Local model · data stays on server' }}
+        </p>
+      </div>
     </div>
-    <button type="button" id="sc-new" class="btn btn-sm" style="padding: 0.3rem 0.5rem;"
-            title="{{ 'Nouvelle conversation' if fr else 'New conversation' }}">
-      {{ icon('plus', 15) }}<span class="hidden sm:inline">{{ 'Nouvelle' if fr else 'New' }}</span>
+    <button type="button" id="sc-close" class="btn btn-sm"
+            aria-label="{{ 'Fermer' if fr else 'Close' }}">
+      {{ 'Fermer' if fr else 'Close' }}
     </button>
-    <button type="button" id="sc-close" class="btn btn-sm" style="width: 32px; height: 32px; padding: 0;"
-            aria-label="{{ 'Fermer' if fr else 'Close' }}">{{ icon('x', 16) }}</button>
   </header>
 
-  <div id="sc-msgs" class="sc-msgs" aria-live="polite"></div>
+  <div class="px-4 py-2.5 flex items-center justify-between gap-2 shrink-0"
+       style="border-bottom: 1px solid var(--border); background: var(--well);">
+    <div class="sc-seg" role="tablist">
+      <button type="button" data-dtab="chat" aria-pressed="true">{{ 'Discussion' if fr else 'Chat' }}</button>
+      <button type="button" data-dtab="recent" aria-pressed="false">{{ 'Récents' if fr else 'Recent' }}</button>
+      <button type="button" data-dtab="cmd" aria-pressed="false">{{ 'Accès rapide' if fr else 'Jump' }}</button>
+    </div>
+    <button type="button" id="sc-new" class="btn btn-sm"
+            title="{{ 'Nouvelle conversation' if fr else 'New conversation' }}">
+      {{ icon('plus', 14) }}<span>{{ 'Nouvelle' if fr else 'New' }}</span>
+    </button>
+  </div>
+
+  <!-- Tab 1: Live Chat -->
+  <div id="sc-msgs" class="sc-msgs" aria-live="polite" data-dpanel="chat"></div>
+
+  <!-- Tab 2: Recent Sent Messages -->
+  <div class="flex-1 overflow-y-auto p-4 space-y-2.5 hidden" data-dpanel="recent">
+    {% if recent_messages %}
+      {% for m in recent_messages %}
+      <div class="sc-tile p-3.5">
+        <div class="flex items-center justify-between text-xs mb-1" style="color: var(--muted);">
+          <span class="caption">{{ m.label }}</span>
+          <span class="num">{{ m.date[8:10] }}/{{ m.date[5:7] }}{% if m.time %} · {{ m.time }}{% endif %}</span>
+        </div>
+        <p class="text-xs leading-relaxed whitespace-pre-line" style="color: var(--text-primary);">{{ m.text }}</p>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p class="text-xs text-center py-6" style="color: var(--muted);">Aucun message récent pour l'instant.</p>
+    {% endif %}
+    {% if show_messages %}
+    <a href="/messages" class="btn btn-sm w-full justify-center">Voir tous les messages (30 jours) {{ icon('arrow-right', 13) }}</a>
+    {% endif %}
+  </div>
+
+  <!-- Tab 3: Quick Navigation Command -->
+  <div class="flex-1 overflow-y-auto p-4 space-y-2 hidden" data-dpanel="cmd">
+    <input type="search" id="sc-cmd-search" class="sc-input w-full rounded-xl border px-3 py-2 text-sm"
+           placeholder="Aller vers une page ou action…">
+    <div id="sc-cmd-list" class="space-y-1.5">
+      {% for href, ic, label in nav %}
+      <a href="{{ href }}" data-cmd-item="{{ label|lower }} {{ href }}"
+         class="flex items-center justify-between gap-2 p-2.5 rounded-xl sc-tile sc-tile-hover">
+        <span class="flex items-center gap-2.5 text-sm font-medium">{{ icon(ic, 15) }} {{ label }}</span>
+        <span style="color: var(--muted);">{{ icon('arrow-right', 13) }}</span>
+      </a>
+      {% endfor %}
+      <a href="/seance" data-cmd-item="séance guidée minuteur chrono"
+         class="flex items-center justify-between gap-2 p-2.5 rounded-xl sc-tile sc-tile-hover">
+        <span class="flex items-center gap-2.5 text-sm font-medium">{{ icon('play', 15) }} Lancer la séance guidée</span>
+        <span style="color: var(--muted);">{{ icon('arrow-right', 13) }}</span>
+      </a>
+      <a href="/rapport-medical" data-cmd-item="rapport médical médecin pdf imprimable"
+         class="flex items-center justify-between gap-2 p-2.5 rounded-xl sc-tile sc-tile-hover">
+        <span class="flex items-center gap-2.5 text-sm font-medium">{{ icon('stethoscope', 15) }} Rapport médical (PDF)</span>
+        <span style="color: var(--muted);">{{ icon('arrow-right', 13) }}</span>
+      </a>
+    </div>
+  </div>
 
   <p id="sc-busy" class="text-xs px-4 pb-1" style="color: var(--muted); display: none;">
     {{ 'Le modèle local est occupé (il sert aussi d\'autres applis) : ta réponse arrive, patience…' if fr
@@ -108,11 +143,16 @@
 
   <p id="sc-reconnect" class="text-xs px-4 pb-1" style="color: var(--muted); display: none;"></p>
 
-  <form id="sc-form" class="flex items-end gap-2 p-3 shrink-0" style="border-top: 1px solid var(--border);">
-    <textarea id="sc-input" rows="1" maxlength="4000" class="flex-1 rounded-xl px-3 py-2"
-              style="border: 1px solid var(--border); color: var(--text-primary);"
-              placeholder="{{ 'Pose ta question…' if fr else 'Ask your question…' }}"
+  <form id="sc-form" class="flex items-end gap-2 p-3.5 shrink-0" style="border-top: 1px solid var(--border);">
+    <textarea id="sc-input" rows="1" maxlength="4000" class="flex-1 rounded-xl border px-3 py-2"
+              style="border-color: var(--border); color: var(--text-primary);"
+              placeholder="{{ 'Pose ta question au coach…' if fr else 'Ask your question…' }}"
               {{ 'disabled' if not a.enabled }}></textarea>
+    <button type="button" id="sc-mic" class="sc-icon-btn hidden shrink-0" style="height: 40px; width: 40px;"
+            title="{{ 'Dicter à la voix' if fr else 'Voice input' }}"
+            aria-label="{{ 'Dicter à la voix' if fr else 'Voice input' }}">
+      {{ icon('mic', 17) }}
+    </button>
     <button type="submit" id="sc-send" class="btn btn-primary" style="height: 40px; width: 44px; padding: 0;"
             aria-label="{{ 'Envoyer' if fr else 'Send' }}" {{ 'disabled' if not a.enabled }}>
       <span id="sc-send-icon">{{ icon('send', 17) }}</span>
@@ -123,6 +163,45 @@
 
 <script>
 (() => {
+  const ctxPath = window.location.pathname || '/';
+  const pageSuggestions = {
+    '/sommeil': [
+      "Analyse ma régularité de coucher sur 14 jours.",
+      "Combien de dette de sommeil ai-je accumulée ?",
+      "Quels facteurs dégradent mes nuits ?",
+      "À quelle heure me coucher ce soir ?",
+    ],
+    '/muscles': [
+      "Quels muscles sont encore fatigués aujourd'hui ?",
+      "Mon ratio CTL / ATL / TSB est-il sain cette semaine ?",
+      "Dois-je alléger la séance de ce soir ?",
+      "Quels groupes musculaires ai-je négligés ce mois-ci ?",
+    ],
+    '/repas': [
+      "Combien de protéines et calories me reste-t-il aujourd'hui ?",
+      "Suggère-moi un dîner riche en protéines adapté à mon reste.",
+      "Comment évolue ma moyenne calorique sur 7 jours ?",
+      "Faut-il ajuster mon objectif calorique ?",
+    ],
+    '/bilan': [
+      "Résume ma semaine et explique la priorité choisie.",
+      "Mes corrélations personnelles montrent-elles un levier facile ?",
+      "Comment adapter mon planning pour la semaine prochaine ?",
+      "Où en sont mes records personnels et ma charge ?",
+    ],
+    '/trends': [
+      "Comment interpréter mes corrélations sur 90 jours ?",
+      "Ma FC repos et ma VFC vont-elles dans le bon sens ?",
+      "Suis-je bien régulier sur les pas et l'hydratation ?",
+      "Faut-il toucher à mes seuils de récupération ?",
+    ],
+  };
+  const defaultFr = [
+    "Pourquoi je suis en jaune aujourd'hui ?",
+    "Comment j'ai dormi cette semaine ?",
+    "Comment était mon cœur pendant ma dernière séance ?",
+    "Je m'entraîne ce soir ou je me repose ?",
+  ];
   const CFG = {
     enabled: {{ 'true' if a.enabled else 'false' }},
     key: 'smartcoach.assistant.{{ a.user_id|int }}',
@@ -138,7 +217,7 @@
       'hello': 'Salut ! Je connais tes nuits, tes séances, tes repas et ton programme. Pose-moi une question, ou demande-moi de t\'aider à décider.' if fr else 'Hi! I know your nights, sessions, meals and programme. Ask me anything, or ask me to help you decide.',
       'sources': 'Consulté' if fr else 'Looked at',
     })|tojson }},
-    suggestions: {{ ([
+    suggestions: ({{ 'true' if fr else 'false' }} && pageSuggestions[ctxPath]) || {{ ([
       "Pourquoi je suis en jaune aujourd'hui ?",
       "Comment j'ai dormi cette semaine ?",
       "Comment était mon cœur pendant ma dernière séance ?",
@@ -151,12 +230,11 @@
     ])|tojson }},
   };
   const $ = (id) => document.getElementById(id);
-  const panel = $('sc-chat'), list = $('sc-msgs'), form = $('sc-form');
+  const panel = $('sc-chat'), backdrop = $('sc-chat-backdrop'), list = $('sc-msgs'), form = $('sc-form');
   const input = $('sc-input'), busy = $('sc-busy');
   let convo = load();
   let controller = null, busyTimer = null, job = null;
   const status = $('sc-reconnect');
-  // The stop button: the answer runs on the server until told.
   function stopJob() {
     if (!job) return;
     fetch('/assistant/chat/' + job + '/stop', {
@@ -310,26 +388,22 @@
   }
 
   async function send(question) {
+    switchTab('chat');
     question = (question || '').trim();
     if (!question || controller || !CFG.enabled) return;
     convo.push({ role: 'user', content: question });
     const reply = { role: 'assistant', content: '', cards: [], actions: [] };
     convo.push(reply);
     save(); render();
-    // Waiting dots until the first word.
     const dots = el('div', 'sc-bubble sc-bot sc-dots');
     dots.innerHTML = '<span></span><span></span><span></span>';
     list.append(dots); scrollDown();
     let bubble = null, started = false;
     controller = new AbortController();
     setStreaming(true);
-    // The GPU is shared and serial: past 8 s with no word, say why.
     busyTimer = setTimeout(() => { if (!started) busy.style.display = ''; }, 8000);
     const history = convo.slice(0, -1).filter((m) => m.content && !m.failed)
       .map((m) => ({ role: m.role, content: m.content }));
-    // The answer runs on the server as a job named here: if the
-    // connection drops (proxy, network switch, locked screen), the
-    // browser comes back for the events it has not seen yet.
     const jobId = Array.from(crypto.getRandomValues(new Uint8Array(12)),
       (b) => b.toString(16).padStart(2, '0')).join('');
     let seen = 0, finished = false;
@@ -374,11 +448,11 @@
       try {
         res = await fetch('/assistant/chat', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messages: history, id: jobId }), signal: controller.signal,
+          body: JSON.stringify({ messages: history, id: jobId, page: window.location.pathname }), signal: controller.signal,
           credentials: 'same-origin',
         });
       } catch (e) {
-        if (e.name === 'AbortError') throw e;  // else: resumed below
+        if (e.name === 'AbortError') throw e;
       }
       if (res && (!res.ok || !res.body)) {
         let msg = CFG.t.network;
@@ -415,7 +489,6 @@
     job = null;
     controller = null;
     setStreaming(false);
-    // A failed question is not resent as history: only kept for display.
     if (!reply.content && !reply.actions.length) {
       const q = convo[convo.length - 2];
       if (q && q.role === 'user') q.failed = true;
@@ -424,26 +497,69 @@
     input.focus();
   }
 
-  function open() {
-    panel.classList.add('open');
-    $('sc-chat-fab').style.display = 'none';
+  function switchTab(tab) {
+    panel.querySelectorAll('[data-dtab]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.dtab === tab));
+    });
+    panel.querySelectorAll('[data-dpanel]').forEach((p) => {
+      const active = p.dataset.dpanel === tab;
+      p.classList.toggle('hidden', !active);
+      if (p.id === 'sc-msgs') p.style.display = active ? 'flex' : 'none';
+    });
+    form.style.display = tab === 'chat' ? '' : 'none';
+    $('sc-new').style.display = tab === 'chat' ? '' : 'none';
+    if (tab === 'cmd') {
+      const s = $('sc-cmd-search');
+      if (s) setTimeout(() => s.focus(), 40);
+    }
+  }
+
+  function open(tab) {
+    panel.classList.add('is-open');
+    if (backdrop) backdrop.classList.add('is-open');
+    const fab = $('sc-chat-fab');
+    if (fab) fab.style.display = 'none';
+    switchTab(tab || 'chat');
     render();
-    if (CFG.enabled) setTimeout(() => input.focus(), 50);
+    if ((tab || 'chat') === 'chat' && CFG.enabled) setTimeout(() => input.focus(), 50);
   }
   function close() {
-    panel.classList.remove('open');
-    $('sc-chat-fab').style.display = '';
+    panel.classList.remove('is-open');
+    if (backdrop) backdrop.classList.remove('is-open');
+    const fab = $('sc-chat-fab');
+    if (fab) fab.style.display = '';
   }
+
+  panel.querySelectorAll('[data-dtab]').forEach((b) => {
+    b.addEventListener('click', () => switchTab(b.dataset.dtab));
+  });
+  const cmdSearch = $('sc-cmd-search');
+  if (cmdSearch) {
+    const plain = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    cmdSearch.addEventListener('input', () => {
+      const q = plain(cmdSearch.value.trim());
+      panel.querySelectorAll('[data-cmd-item]').forEach((row) => {
+        row.style.display = (!q || plain(row.dataset.cmdItem).includes(q)) ? '' : 'none';
+      });
+    });
+  }
+
   document.querySelectorAll('[data-assistant-open]').forEach((b) =>
     b.addEventListener('click', (e) => {
       e.preventDefault();
-      open();
+      open('chat');
       const q = b.getAttribute('data-assistant-question');
       if (q) send(q);
     }));
   $('sc-close').addEventListener('click', close);
+  if (backdrop) backdrop.addEventListener('click', close);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && panel.classList.contains('open')) close();
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (panel.classList.contains('is-open')) close(); else open('chat');
+      return;
+    }
+    if (e.key === 'Escape' && panel.classList.contains('is-open')) close();
   });
   $('sc-new').addEventListener('click', () => {
     if (controller) { stopJob(); controller.abort(); }
@@ -451,7 +567,7 @@
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (controller) { stopJob(); controller.abort(); return; }  // the stop button
+    if (controller) { stopJob(); controller.abort(); return; }
     const q = input.value;
     input.value = ''; input.style.height = '';
     send(q);
@@ -466,7 +582,33 @@
     input.style.height = '';
     input.style.height = Math.min(input.scrollHeight, 128) + 'px';
   });
-  // Signing out leaves no conversation behind in this browser.
+  const micBtn = $('sc-mic');
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (micBtn && SpeechRec && CFG.enabled) {
+    micBtn.classList.remove('hidden');
+    let rec = null, listening = false;
+    micBtn.addEventListener('click', () => {
+      if (listening && rec) { rec.stop(); return; }
+      try {
+        rec = new SpeechRec();
+        rec.lang = {{ ('fr-FR' if fr else 'en-US') | tojson }};
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        rec.onstart = () => { listening = true; micBtn.classList.add('is-active'); };
+        rec.onend = () => { listening = false; micBtn.classList.remove('is-active'); };
+        rec.onerror = () => { listening = false; micBtn.classList.remove('is-active'); };
+        rec.onresult = (ev) => {
+          const text = Array.from(ev.results).map((r) => r[0].transcript).join(' ').trim();
+          if (text) {
+            input.value = (input.value ? input.value + ' ' : '') + text;
+            input.dispatchEvent(new Event('input'));
+            input.focus();
+          }
+        };
+        rec.start();
+      } catch (e) {}
+    });
+  }
   document.querySelectorAll('form[action="/logout"]').forEach((f) =>
     f.addEventListener('submit', () => {
       try {
@@ -474,6 +616,6 @@
           .forEach((k) => localStorage.removeItem(k));
       } catch (e) {}
     }));
-  if (location.hash === '#coach') open();
+  if (location.hash === '#coach') open('chat');
 })();
 </script>

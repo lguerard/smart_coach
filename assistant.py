@@ -436,12 +436,45 @@ EN_SYSTEM_PROMPT = (
 )
 
 
-def system_prompt(language: str, name: str, date: str) -> str:
+def system_prompt(
+    language: str,
+    name: str,
+    date: str,
+    page: Optional[str] = None,
+    memories: Optional[list[str]] = None,
+    injuries: Optional[list[dict]] = None,
+    travel: Optional[dict] = None,
+) -> str:
     """The chat's system prompt in the user's language."""
     language = language if language in ("fr", "en") else "fr"
     template = EN_SYSTEM_PROMPT if language == "en" else FR_SYSTEM_PROMPT
     weekday = _WEEKDAYS[language][dt.date.fromisoformat(date).weekday()]
-    return template.format(name=name or "toi", date=date, weekday=weekday)
+    out = template.format(name=name or "toi", date=date, weekday=weekday)
+    extra: list[str] = []
+    if page:
+        extra.append(f"Page active : {page}." if language == "fr" else f"Current page: {page}.")
+    if injuries:
+        zones = ", ".join(i.get("label", i.get("muscle", "")) for i in injuries)
+        extra.append(
+            f"Zones sensibles actives : {zones}." if language == "fr"
+            else f"Active sensitive areas: {zones}."
+        )
+    if travel:
+        lbl = travel.get("label") or ("Déplacement" if language == "fr" else "Travel")
+        extra.append(
+            f"Mode déplacement actif ({lbl}, jusqu'au {travel.get('end_date')})."
+            if language == "fr"
+            else f"Travel mode active ({lbl}, until {travel.get('end_date')})."
+        )
+    if memories:
+        joined = " ; ".join(memories[:8])
+        extra.append(
+            f"Mémoire coach : {joined}." if language == "fr"
+            else f"Coach memory: {joined}."
+        )
+    if extra:
+        out = out + " " + " ".join(extra)
+    return out
 
 
 # --- Tool definitions (Ollama / OpenAI function format) ---------------------
@@ -694,6 +727,13 @@ WRITE_TOOLS = [
         "calorie_target_fixed_kcal (0 = computed again every day).",
         {"objectif": {"type": "string", "enum": list(GOALS)},
          "valeur": {"type": "number"}}, ("objectif", "valeur")),
+    _fn("memoire_coach", "WRITE: save or remove a short coach memory note "
+        "(goal, constraint, upcoming event). Only when asked.",
+        {"action": {"type": "string", "enum": ["ajouter", "supprimer"]},
+         "note": {"type": "string"},
+         "id": {"type": "integer"},
+         "jours": {"type": "integer", "description": "optional expiry days"}},
+        ("action",)),
 ]
 TOOLS = READ_TOOLS + WRITE_TOOLS
 WRITE_NAMES = {tool["function"]["name"] for tool in WRITE_TOOLS}
@@ -709,7 +749,8 @@ TOOL_LABELS = {
            "declarer_malade": "Maladie", "declarer_seance": "Séance notée",
            "regler_objectif": "Objectif", "regler_parametre": "Réglage",
            "regler_planning": "Planning", "seance_du_jour": "Séance du jour",
-           "medicaments": "Médicaments", "medicament": "Médicament"},
+           "medicaments": "Médicaments", "medicament": "Médicament",
+           "memoire_coach": "Mémoire coach"},
     "en": {"bilan": "Today's overview", "aujourdhui": "Today",
            "sommeil": "Sleep", "tendances": "Trends",
            "seances": "Sessions", "entrainements": "Workouts",
@@ -720,7 +761,8 @@ TOOL_LABELS = {
            "declarer_malade": "Illness", "declarer_seance": "Session logged",
            "regler_objectif": "Goal", "regler_parametre": "Setting",
            "regler_planning": "Plan", "seance_du_jour": "Today's session",
-           "medicaments": "Medications", "medicament": "Medication"},
+           "medicaments": "Medications", "medicament": "Medication",
+           "memoire_coach": "Coach memory"},
 }
 
 
@@ -1008,6 +1050,24 @@ def tool_aujourdhui(conn, ctx, args) -> dict:
     ][:5]
     if tired:
         out["muscles_fatigues"] = tired
+    import life_modes
+    injuries = life_modes.active_injuries(conn, uid, today)
+    if injuries:
+        out["zones_sensibles"] = [
+            {"zone": i["label"], "jusqu_au": i["end_date"],
+             **({"note": i["note"]} if i.get("note") else {})}
+            for i in injuries
+        ]
+    travel = life_modes.active_travel(conn, uid, today)
+    if travel:
+        out["deplacement"] = {"label": travel["label"], "jusqu_au": travel["end_date"],
+                              "poids_du_corps": bool(travel.get("bodyweight_only"))}
+    tags = life_modes.tags_for_date(conn, uid, today)
+    if tags:
+        out["tags_du_jour"] = tags
+    mems = life_modes.active_memories(conn, uid, today)
+    if mems:
+        out["memoire_coach"] = [{"id": m["id"], "note": m["note"]} for m in mems[:6]]
     return out
 
 
@@ -1085,6 +1145,10 @@ def tool_tendances(conn, ctx, args) -> dict:
             out["objectif_du_jour"] = _r(target, 0)
         out["note"] = ("jours sans repas notes = absents, pas zero ; "
                        "aujourd'hui peut etre incomplet")
+    import correlations
+    corr = correlations.analyze(conn, uid, today, days=90)
+    if corr.get("insights"):
+        out["correlations_personnelles"] = [c["summary_fr"] for c in corr["insights"][:3]]
     return {"metrique": metric, "jours": days, **out}
 
 
@@ -1955,6 +2019,39 @@ def write_seance_du_jour(conn, ctx, args, undo=False):
         "action": "annuler_reponse", "jour": day}}
 
 
+def write_memoire_coach(conn, ctx, args, undo=False):
+    import life_modes
+
+    uid, today = ctx["user_id"], ctx["today"]
+    action = _choice(args, "action", ("ajouter", "supprimer"))
+    if action == "ajouter":
+        note = str(args.get("note") or "").strip()
+        if not note:
+            raise ToolError("note manquante")
+        days = None
+        if args.get("jours") is not None:
+            days = _int(args, "jours", None, 1, 365, clamp=False)
+        exp = args.get("expires_at")
+        mem_id = life_modes.add_memory(conn, uid, note, expires_at=exp, days=days, today=today)
+        return {"ok": True, "ajoute": note, "id": mem_id}, {
+            "tool": "memoire_coach", "args": {"action": "supprimer", "id": mem_id},
+        }
+    mem_id = args.get("id")
+    if mem_id is None:
+        raise ToolError("id manquant pour supprimer une note")
+    row = conn.execute(
+        "SELECT id, note, expires_at FROM coach_memory WHERE id = ? AND user_id = ?",
+        (int(mem_id), uid),
+    ).fetchone()
+    if row is None:
+        raise ToolError("note introuvable")
+    life_modes.delete_memory(conn, uid, row["id"])
+    return {"ok": True, "supprime": row["note"]}, {
+        "tool": "memoire_coach",
+        "args": {"action": "ajouter", "note": row["note"], "expires_at": row["expires_at"]},
+    }
+
+
 READERS: dict[str, Callable] = {
     "bilan": tool_bilan, "aujourdhui": tool_aujourdhui,
     "sommeil": tool_sommeil, "tendances": tool_tendances,
@@ -1971,6 +2068,7 @@ WRITERS: dict[str, Callable] = {
     "regler_parametre": write_regler_parametre,
     "regler_planning": write_regler_planning,
     "seance_du_jour": write_seance_du_jour, "medicament": write_medicament,
+    "memoire_coach": write_memoire_coach,
 }
 
 
@@ -2071,21 +2169,25 @@ def trim(system: str, history: list[dict], tools: list | None = None) -> list[di
     Raises:
         TooLong: system + tools + the latest question alone overflow.
     """
-    fixed = tokens(system) + (tokens(tools) if tools else 0)
-    room = budget_tokens() - fixed - tokens(history[-1]["content"]) - 4
+    fixed = tokens({"role": "system", "content": system}) + (tokens(tools) if tools else 0)
+    room = budget_tokens() - fixed - tokens(history[-1]) - 4
     if room < 0:
         raise TooLong("question too long for the context")
     kept = [history[-1]]
     for message in reversed(history[:-1]):
-        cost = tokens(message["content"]) + 4
+        cost = tokens(message) + 2
         if cost > room:
             break
         room -= cost
         kept.insert(0, message)
-    # Never open on an assistant turn without its question.
-    while len(kept) > 1 and kept[0]["role"] != "user":
+    # Never open on an assistant turn without its question, and guard exact JSON overhead.
+    while True:
+        while len(kept) > 1 and kept[0]["role"] != "user":
+            kept.pop(0)
+        out = [{"role": "system", "content": system}, *kept]
+        if len(kept) <= 1 or tokens(out) + (tokens(tools) if tools else 0) <= budget_tokens():
+            return out
         kept.pop(0)
-    return [{"role": "system", "content": system}, *kept]
 
 
 def shrink_turn(messages: list[dict], tools: list | None, start: int) -> None:
@@ -2170,6 +2272,8 @@ def action_label(name: str, data: dict, language: str) -> str:
     if name == "seance_du_jour":
         return str(data.get("fait") or data.get("envoye") or data.get("retour")
                    or data.get("annule") or "")[:80]
+    if name == "memoire_coach":
+        return str(data.get("ajoute") or data.get("supprime") or "")[:80]
     return name
 
 
@@ -2201,7 +2305,7 @@ def make_client():
 
 async def chat_events(
     user_id: int, username: str, history: list[dict], *,
-    client=None, run=None, is_disconnected=None,
+    client=None, run=None, is_disconnected=None, page: Optional[str] = None,
 ) -> AsyncIterator[dict]:
     """Answer the last question of ``history``, as a stream of events.
 
@@ -2214,6 +2318,7 @@ async def chat_events(
         run: Async ``(name, args) -> run_tool result``; defaults to
             ``run_tool`` in a worker thread.
         is_disconnected: Async callable; True stops before the next round.
+        page: Active route path for contextual coaching awareness.
 
     Yields:
         dict: ``{"type": "status"|"tool"|"card"|"action"|"delta"|
@@ -2221,10 +2326,14 @@ async def chat_events(
     """
     import httpx
     from starlette.concurrency import run_in_threadpool
+    import life_modes
 
     conn = db.connect()
     try:
         ctx = context_for(conn, user_id, username)
+        memories = [m["note"] for m in life_modes.active_memories(conn, user_id, ctx["today"])]
+        injuries = life_modes.active_injuries(conn, user_id, ctx["today"])
+        travel = life_modes.active_travel(conn, user_id, ctx["today"])
     finally:
         conn.close()
     language = ctx["language"]
@@ -2234,7 +2343,10 @@ async def chat_events(
     own_client = client is None
     if own_client:
         client = make_client()
-    system = system_prompt(language, username, ctx["today"])
+    system = system_prompt(
+        language, username, ctx["today"], page=page,
+        memories=memories, injuries=injuries, travel=travel,
+    )
     try:
         messages = trim(system, history, TOOLS)
     except TooLong:

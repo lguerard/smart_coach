@@ -248,10 +248,13 @@ def streak(conn: sqlite3.Connection, user_id: int, date: str,
            max_days: int = 120) -> int:
     """Planned training sessions done in a row, up to ``date``.
 
-    Counted back from ``date``: rest, recovery and unplanned days are
-    skipped, a planned session done adds one, the first one missed ends
-    it. Today counts once done, and never breaks it before then.
+    Counted back from ``date``: rest, recovery, frozen travel days and
+    unplanned days are skipped, a planned session done adds one, the
+    first one missed ends it. Today counts once done, and never breaks
+    it before then.
     """
+    import life_modes
+
     rows = conn.execute(
         "SELECT c.local_date, c.session_type FROM coach_log c WHERE c.user_id = ? "
         "AND c.local_date BETWEEN ? AND ? AND COALESCE(c.tier, 'train') = 'train' "
@@ -267,6 +270,8 @@ def streak(conn: sqlite3.Connection, user_id: int, date: str,
         if done:
             count += 1
         elif row["local_date"] != date:
+            if life_modes.is_streak_frozen(conn, user_id, row["local_date"]):
+                continue
             break
     return count
 

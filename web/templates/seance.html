@@ -1,74 +1,155 @@
 {% extends "base.html" %}
 {% block title %}Séance - Smart Coach{% endblock %}
+{% block container %}max-w-3xl{% endblock %}
 {% block content %}
 
 {% if not steps %}
 <section class="card p-6 text-center">
   <p class="text-sm" style="color: var(--text-secondary);">Pas de séance à faire aujourd'hui : c'est un jour de repos.</p>
-  <a href="/" class="btn btn-sm mt-3">Retour à l'accueil</a>
+  <a href="/" class="btn btn-sm mt-3">{{ icon('arrow-left', 13) }} Retour à l'accueil</a>
 </section>
 {% else %}
 {% set moves = steps | selectattr('kind', 'equalto', 'move') | list %}
 
-{# ---------- Before: what is coming ---------- #}
-<section class="card p-5" id="g-start">
+<section class="card p-6" id="g-start">
   <p class="caption">Séance guidée</p>
   <h1 class="welcome-title mt-1">{{ title }}</h1>
-  <p class="text-sm mt-1" style="color: var(--text-secondary);">
+  <p class="text-sm mt-1.5" style="color: var(--text-secondary);">
     {% if level is not none %}Niveau {{ level }} · {% endif %}{{ moves | length }} exercice{{ 's' if moves | length > 1 }}{% if minutes %} · environ {{ minutes }} min{% endif %}
   </p>
-  {% if already_done %}<p class="text-xs mt-2" style="color: var(--good);">{{ icon('check', 12) }} Déjà notée faite aujourd'hui.</p>{% endif %}
-  <ol class="g-preview mt-3">
+  {% if already_done %}
+  <p class="text-xs mt-2" style="color: var(--good);">{{ icon('check', 12) }} Déjà notée faite aujourd'hui.</p>
+  {% endif %}
+  {% if active_injuries %}
+  <div class="mt-2.5 p-2.5 rounded-xl text-xs flex items-center gap-2" style="background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--warning);">
+    {{ icon('bandage', 14) }}
+    <span>Séance adaptée aux zones sensibles : {{ active_injuries | map(attribute='label') | join(', ') }}.</span>
+  </div>
+  {% endif %}
+  {% if active_travel and active_travel.bodyweight_only %}
+  <div class="mt-2 p-2.5 rounded-xl text-xs flex items-center gap-2" style="background: var(--accent-soft); color: var(--accent-text);">
+    {{ icon('plane', 14) }}
+    <span>Mode déplacement actif ({{ active_travel.label }}) : variantes sans matériel chargées.</span>
+  </div>
+  {% endif %}
+
+  <ol class="g-preview mt-4 sc-tile p-4">
     {% for s in moves %}{% if loop.index0 < 12 %}
-    <li><span class="num">{{ s.amount if s.unit == 'reps' else s.amount ~ ' s' if s.amount < 600 else (s.amount // 60) ~ ' min' }}</span> {{ s.name }}{% if s.round and s.rounds > 1 and loop.first %} <span style="color: var(--muted);">× {{ s.rounds }} tours</span>{% endif %}</li>
+    <li class="flex items-baseline justify-between gap-2">
+      <span>
+        <span class="num">{{ s.amount if s.unit == 'reps' else s.amount ~ ' s' if s.amount < 600 else (s.amount // 60) ~ ' min' }}</span>
+        {{ s.name }}{% if s.round and s.rounds > 1 and loop.first %} <span style="color: var(--muted);">× {{ s.rounds }} tours</span>{% endif %}
+      </span>
+      {% set mk = s.art or s.slot %}
+      {% set ll = last_loads.get(mk) if mk else none %}
+      {% if ll and ll.weight_kg %}
+      <span class="text-xs num shrink-0" style="color: var(--muted);">dernier : {{ '%g' % ll.weight_kg }} kg × {{ ll.reps or s.amount }}</span>
+      {% endif %}
+    </li>
     {% endif %}{% endfor %}
     {% if moves | length > 12 %}<li style="color: var(--muted);">…</li>{% endif %}
   </ol>
-  <button type="button" id="g-go" class="btn btn-primary mt-4" style="font-size: 1rem; padding: 0.7rem 1.4rem;">{{ icon('zap', 16) }} Démarrer</button>
-  <p class="text-xs mt-2" style="color: var(--muted);">L'écran reste allumé pendant la séance. Un bip annonce les 3 dernières secondes.</p>
+  <div class="flex flex-wrap items-center gap-3 mt-5">
+    <button type="button" id="g-go" class="btn btn-primary" style="font-size: 0.95rem; padding: 0.72rem 1.5rem;">
+      {{ icon('play', 16) }} Démarrer
+    </button>
+    <a href="/" class="btn">{{ icon('arrow-left', 14) }} Retour</a>
+  </div>
+  <p class="text-xs mt-3" style="color: var(--muted);">L'écran reste allumé pendant la séance. Un bip annonce les 3 dernières secondes ; la saisie des charges et le mode hors-ligne sont actifs.</p>
 </section>
 
-{# ---------- During: one step at a time ---------- #}
-<section class="card p-5 g-player" id="g-player" hidden>
+<section class="card p-6 g-player" id="g-player" hidden>
   <div class="flex items-center justify-between gap-2 text-xs" style="color: var(--muted);">
-    <span id="g-where"></span>
-    <span class="num" id="g-count"></span>
-  </div>
-  <div class="meter-track mt-2"><div class="meter-fill" id="g-bar" style="width: 0%; background: linear-gradient(90deg, var(--accent), var(--violet)); animation: none;"></div></div>
-
-  <div class="g-stage">
-    <div class="g-art" id="g-art"></div>
-    <p class="g-kind" id="g-kind"></p>
-    <h2 class="g-name" id="g-name"></h2>
-    <div class="ring g-ring" id="g-ring" style="--size: 168px; --pct: 100; --ring-color: var(--accent); --ring-hole: var(--surface-1); animation: none;">
-      <div class="ring-inner"><span class="ring-value num" id="g-big" style="font-size: 2.6rem;"></span><span class="ring-label" id="g-unit"></span></div>
+    <span id="g-where" class="font-medium"></span>
+    <div class="flex items-center gap-2">
+      <button type="button" id="g-voice-btn" class="sc-tag-chip" aria-pressed="false" title="Annonces vocales (TTS)">
+        {{ icon('volume', 13) }} <span>Voix</span>
+      </button>
+      <span class="num font-semibold" id="g-count"></span>
     </div>
+  </div>
+  <div class="meter-track mt-2">
+    <div class="meter-fill" id="g-bar" style="width: 0%; background: var(--accent);"></div>
+  </div>
+
+  <div class="g-stage mt-2">
+    <div class="g-art" id="g-art"></div>
+    <p class="g-kind mt-2" id="g-kind"></p>
+    <h2 class="g-name" id="g-name"></h2>
+    {{ dial_svg(100, '', '', '--accent', 180, arc_id='g-arc', value_id='g-big', unit_id='g-unit') }}
+
+    <div id="g-rest-ctrls" class="flex items-center justify-center gap-2 mt-3" hidden>
+      <button type="button" class="btn btn-sm num" id="g-rest-minus">−15s</button>
+      <button type="button" class="btn btn-sm num" id="g-rest-plus">+15s</button>
+    </div>
+
+    <div id="g-log-box" class="mt-3 p-3 rounded-2xl sc-tile w-full max-w-sm" hidden>
+      <div class="flex items-center justify-between text-xs mb-2">
+        <span class="caption">Charge réelle utilisée</span>
+        <span id="g-pr-hint" class="num" style="color: var(--yellow);"></span>
+      </div>
+      <div class="grid grid-cols-2 gap-2 text-left">
+        <label class="text-[11px]" style="color: var(--muted);">Poids (kg)
+          <input id="g-in-kg" type="number" step="0.5" min="0" max="300" inputmode="decimal" placeholder="0"
+                 class="mt-0.5 w-full rounded-xl border px-2.5 py-1.5 text-sm num font-semibold" style="border-color: var(--border);">
+        </label>
+        <label class="text-[11px]" style="color: var(--muted);" id="g-in-reps-lbl">Répétitions / sec
+          <input id="g-in-reps" type="number" step="1" min="0" max="500" inputmode="numeric"
+                 class="mt-0.5 w-full rounded-xl border px-2.5 py-1.5 text-sm num font-semibold" style="border-color: var(--border);">
+        </label>
+      </div>
+    </div>
+
     <p class="g-next" id="g-next"></p>
-    <button type="button" class="text-xs link mt-2" id="g-swap" hidden>{{ icon('refresh', 12) }} Autre exercice</button>
-    <details class="g-cue" id="g-cue-box"><summary class="text-xs link cursor-pointer">Comment le faire</summary><p class="text-sm mt-1" id="g-cue" style="color: var(--text-secondary);"></p></details>
+    <button type="button" class="text-xs link mt-2.5 inline-flex items-center gap-1" id="g-swap" hidden>
+      {{ icon('refresh', 12) }} Autre exercice
+    </button>
+    <details class="g-cue" id="g-cue-box">
+      <summary class="text-xs link cursor-pointer">Comment le faire</summary>
+      <p class="text-sm mt-1.5" id="g-cue" style="color: var(--text-secondary);"></p>
+    </details>
   </div>
 
   <div class="g-controls">
-    <button type="button" class="btn" id="g-prev" aria-label="Étape précédente">←</button>
+    <button type="button" class="btn" id="g-prev" aria-label="Étape précédente">{{ icon('arrow-left', 16) }}</button>
     <button type="button" class="btn" id="g-pause">Pause</button>
     <button type="button" class="btn btn-primary" id="g-done">Fait</button>
-    <button type="button" class="btn" id="g-skip" aria-label="Étape suivante">→</button>
+    <button type="button" class="btn" id="g-skip" aria-label="Étape suivante">{{ icon('arrow-right', 16) }}</button>
   </div>
 </section>
 
-{# ---------- After ---------- #}
-<section class="card p-6 text-center" id="g-end" hidden>
-  <p class="text-4xl">🎉</p>
+<section class="card p-7 text-center space-y-4" id="g-end" hidden>
+  <div class="flex justify-center">{{ medal_svg('gold', 'trophy', True, 72) }}</div>
   <h2 class="welcome-title mt-2">Séance terminée</h2>
-  <p class="text-sm mt-1 num" style="color: var(--text-secondary);" id="g-total"></p>
+  <p class="text-sm num" style="color: var(--text-secondary);" id="g-total"></p>
+  <div id="g-end-summary" class="text-xs space-y-1"></div>
+
   {% if session_type and not already_done %}
-  <form method="post" action="/seance/done" class="mt-4">
+  <form method="post" action="/seance/done" id="g-end-form" class="pt-2 space-y-4 text-left max-w-md mx-auto">
     <input type="hidden" name="session_type" value="{{ session_type }}">
-    <button class="btn btn-primary">{{ icon('check', 14) }} La noter faite</button>
+    <input type="hidden" name="logs_json" id="g-logs-json" value="[]">
+    <div class="sc-tile p-3.5 space-y-2 text-center">
+      <p class="caption">Ressenti de la séance (optionnel)</p>
+      <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Ressenti RPE">
+        <label class="option btn btn-sm justify-center cursor-pointer">
+          <input type="radio" name="rpe" value="easy" class="sr-only"> Trop facile
+        </label>
+        <label class="option btn btn-sm justify-center cursor-pointer">
+          <input type="radio" name="rpe" value="right" class="sr-only" checked> Au bon niveau
+        </label>
+        <label class="option btn btn-sm justify-center cursor-pointer">
+          <input type="radio" name="rpe" value="hard" class="sr-only"> Trop dure
+        </label>
+      </div>
+    </div>
+    <button class="btn btn-primary w-full justify-center" id="g-submit-done">{{ icon('check', 15) }} La noter faite &amp; enregistrer</button>
   </form>
-  <p class="text-xs mt-2" style="color: var(--muted);">Elle compte alors pour ton niveau, tes muscles, tes défis et ta série. Si la montre l'a aussi enregistrée, rien ne compte deux fois.</p>
+  <p id="g-offline-msg" class="text-xs p-3 rounded-xl hidden" style="background: var(--accent-soft); color: var(--accent-text);"></p>
+  <p class="text-xs" style="color: var(--muted);">Elle compte alors pour ton niveau, tes charges, tes PR, tes muscles et ta série.</p>
   {% else %}
-  <a href="/" class="btn btn-primary mt-4">Retour à l'accueil</a>
+  <div class="pt-2">
+    <a href="/" class="btn btn-primary">Retour à l'accueil</a>
+  </div>
   {% endif %}
 </section>
 
@@ -79,15 +160,49 @@
 {% block scripts %}
 {% if steps %}
 <script>
-  // The guided session: each step shown in turn, timed steps counting
-  // down by themselves, a repetitions step waiting for "Fait". The time
-  // is read from the clock, not counted in ticks, so a pause or a
-  // backgrounded tab never drifts it.
   (() => {
     const steps = {{ steps | tojson }};
+    const lastLoads = {{ last_loads | tojson }};
+    const defaultKg = {{ default_weight_kg | tojson }};
+    const sessionType = {{ session_type | tojson }};
     const $ = (id) => document.getElementById(id);
+    const arc = $('g-arc');
+    const circ = arc ? parseFloat(arc.getAttribute('stroke-dasharray') || '0') : 0;
+    const setDialPct = (pct) => {
+      if (!arc || !circ) return;
+      const clamped = Math.max(0, Math.min(100, pct));
+      arc.setAttribute('stroke-dashoffset', (circ * (1 - clamped / 100)).toFixed(1));
+    };
     const moves = steps.filter((s) => s.kind === 'move').length;
-    let i = 0, left = 0, endsAt = 0, paused = false, timer = null, wake = null, started = 0;
+    let i = 0, left = 0, stepTotal = 0, endsAt = 0, paused = false, timer = null, wake = null, started = 0;
+
+    // Audio TTS voice coach (client-side Web Speech API)
+    let voiceOn = false;
+    try { voiceOn = localStorage.getItem('smartcoach.voice') === '1'; } catch (e) {}
+    const voiceBtn = $('g-voice-btn');
+    const syncVoiceUi = () => { if (voiceBtn) voiceBtn.setAttribute('aria-pressed', String(voiceOn)); };
+    syncVoiceUi();
+    if (voiceBtn) {
+      if (!('speechSynthesis' in window)) { voiceBtn.hidden = true; }
+      else {
+        voiceBtn.addEventListener('click', () => {
+          voiceOn = !voiceOn;
+          try { localStorage.setItem('smartcoach.voice', voiceOn ? '1' : '0'); } catch (e) {}
+          syncVoiceUi();
+          if (!voiceOn) window.speechSynthesis.cancel();
+        });
+      }
+    }
+    const speak = (text) => {
+      if (!voiceOn || !('speechSynthesis' in window) || !text) return;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'fr-FR';
+        u.rate = 1.03;
+        window.speechSynthesis.speak(u);
+      } catch (e) {}
+    };
 
     let audio = null;
     const beep = (freq = 880, ms = 140) => {
@@ -108,14 +223,33 @@
     });
     const fmt = (sec) => sec >= 60 ? Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') : String(sec);
 
-    // "Autre exercice": the same slot, the next move of its family, for
-    // the rest of the session (a sore knee, no chair at hand...).
     const choice = {};
     const shown = (s) => {
       if (!s.slot || !choice[s.slot]) return s;
       const alt = s.alts[choice[s.slot] - 1];
       return { ...s, name: alt.name, cue: alt.cue, art: alt.art };
     };
+
+    // Per-step performance logs captured while progressing
+    const perfLogs = {};
+    const captureCurrentLog = () => {
+      const s = shown(steps[i]);
+      if (!s || s.kind !== 'move') return;
+      const mk = s.art || s.slot || ('step_' + i);
+      const wVal = parseFloat($('g-in-kg').value);
+      const rVal = parseInt($('g-in-reps').value, 10);
+      if ((!isNaN(wVal) && wVal > 0) || (!isNaN(rVal) && rVal > 0)) {
+        perfLogs[i] = {
+          move_key: mk,
+          move_name: s.name,
+          set_index: s.round || 1,
+          weight_kg: (!isNaN(wVal) && wVal > 0) ? wVal : null,
+          reps: s.unit === 'reps' && !isNaN(rVal) && rVal > 0 ? rVal : null,
+          duration_sec: s.unit === 's' && !isNaN(rVal) && rVal > 0 ? rVal : null,
+        };
+      }
+    };
+
     $('g-swap').addEventListener('click', () => {
       const s = steps[i];
       choice[s.slot] = ((choice[s.slot] || 0) + 1) % (s.alts.length + 1);
@@ -124,6 +258,7 @@
       $('g-cue').textContent = c.cue || '';
       const art = c.art && document.querySelector(`template[data-art="${CSS.escape(c.art)}"]`);
       $('g-art').innerHTML = art ? art.innerHTML : '';
+      speak(c.name);
     });
     const nextMove = (from) => {
       const s = steps.slice(from + 1).find((x) => x.kind === 'move');
@@ -139,7 +274,7 @@
       $('g-where').textContent = s.finisher ? 'À la fin' : s.round ? `Tour ${s.round} sur ${s.rounds}` : '';
       $('g-player').classList.toggle('is-rest', s.kind === 'rest');
       $('g-kind').textContent = s.kind === 'rest' ? 'Repos' : '';
-      $('g-name').textContent = s.kind === 'rest' ? s.name : s.name;
+      $('g-name').textContent = s.name;
       const art = s.art && document.querySelector(`template[data-art="${CSS.escape(s.art)}"]`);
       $('g-art').innerHTML = art ? art.innerHTML : '';
       $('g-cue').textContent = s.cue || '';
@@ -148,27 +283,67 @@
       const upcoming = nextMove(i);
       $('g-next').textContent = upcoming ? 'Ensuite : ' + upcoming.name : 'Dernière étape';
       $('g-done').textContent = s.kind === 'rest' ? 'Passer' : (s.seconds ? 'Fini' : 'Fait');
+      $('g-rest-ctrls').hidden = s.kind !== 'rest';
+
+      // Prefill load & reps inputs for moves
+      const logBox = $('g-log-box');
+      if (s.kind === 'move' && sessionType && sessionType !== 'treadmill') {
+        logBox.hidden = false;
+        const mk = s.art || s.slot || ('step_' + i);
+        const ll = lastLoads[mk];
+        const saved = perfLogs[i];
+        $('g-in-reps-lbl').firstChild.textContent = s.unit === 's' ? 'Durée (sec) ' : 'Répétitions ';
+        $('g-in-reps').value = saved ? (saved.reps || saved.duration_sec || s.amount) : s.amount;
+        $('g-in-kg').value = saved && saved.weight_kg
+          ? saved.weight_kg
+          : (ll && ll.weight_kg ? ll.weight_kg : (defaultKg || ''));
+        $('g-pr-hint').textContent = ll && ll.pr_weight_kg
+          ? `PR : ${ll.pr_weight_kg} kg × ${ll.pr_reps || '–'}`
+          : '';
+      } else {
+        logBox.hidden = true;
+      }
+
       if (s.seconds) {
+        stepTotal = s.seconds;
         left = s.seconds; endsAt = Date.now() + left * 1000;
         $('g-unit').textContent = s.kind === 'rest' ? 'repos' : (s.seconds >= 60 ? 'min' : 'secondes');
         tick();
         if (!paused) timer = setInterval(tick, 200);
+        speak(s.kind === 'rest' ? (upcoming ? `Repos. Ensuite ${upcoming.name}` : 'Repos') : `${s.name}, ${s.seconds} secondes`);
       } else {
         $('g-big').textContent = s.amount;
         $('g-unit').textContent = 'répétitions';
-        $('g-ring').style.setProperty('--pct', 100);
+        setDialPct(100);
+        speak(`${s.name}, ${s.amount} répétitions`);
       }
     };
     const tick = () => {
-      const s = steps[i];
       const remaining = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
       if (remaining !== left && remaining <= 3 && remaining > 0) beep(660);
       left = remaining;
       $('g-big').textContent = fmt(left);
-      $('g-ring').style.setProperty('--pct', 100 * left / s.seconds);
-      if (left <= 0) { beep(990, 300); if (navigator.vibrate) navigator.vibrate(200); next(); }
+      setDialPct(stepTotal ? (100 * left / stepTotal) : 100);
+      if (left <= 0) {
+        beep(990, 300);
+        if (navigator.vibrate) navigator.vibrate(200);
+        next();
+      }
     };
+    const adjustRest = (deltaSec) => {
+      const s = steps[i];
+      if (!s || s.kind !== 'rest') return;
+      left = Math.max(5, left + deltaSec);
+      stepTotal = Math.max(stepTotal, left);
+      endsAt = Date.now() + left * 1000;
+      $('g-big').textContent = fmt(left);
+      setDialPct(stepTotal ? (100 * left / stepTotal) : 100);
+    };
+    $('g-rest-minus').addEventListener('click', () => adjustRest(-15));
+    $('g-rest-plus').addEventListener('click', () => adjustRest(15));
+
     const next = () => {
+      captureCurrentLog();
       if (i >= steps.length - 1) return finish();
       i += 1; show();
     };
@@ -176,8 +351,14 @@
       clearInterval(timer);
       try { wake && wake.release(); } catch (e) {}
       $('g-player').hidden = true; $('g-end').hidden = false;
-      const minutes = Math.round((Date.now() - started) / 60000);
+      const minutes = Math.max(1, Math.round((Date.now() - started) / 60000));
+      const logList = Object.values(perfLogs);
+      if ($('g-logs-json')) $('g-logs-json').value = JSON.stringify(logList);
       $('g-total').textContent = `${moves} exercices en ${minutes} min`;
+      if (logList.length && $('g-end-summary')) {
+        $('g-end-summary').textContent = `${logList.length} série(s) saisie(s) prête(s) à être enregistrée(s).`;
+      }
+      speak('Séance terminée, bravo !');
       window.scConfetti && window.scConfetti();
     };
     $('g-go').addEventListener('click', () => {
@@ -187,7 +368,7 @@
     });
     $('g-done').addEventListener('click', next);
     $('g-skip').addEventListener('click', next);
-    $('g-prev').addEventListener('click', () => { if (i > 0) { i -= 1; show(); } });
+    $('g-prev').addEventListener('click', () => { captureCurrentLog(); if (i > 0) { i -= 1; show(); } });
     $('g-pause').addEventListener('click', () => {
       paused = !paused;
       $('g-pause').textContent = paused ? 'Reprendre' : 'Pause';
@@ -196,6 +377,31 @@
       if (paused) { clearInterval(timer); left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)); }
       else { endsAt = Date.now() + left * 1000; timer = setInterval(tick, 200); }
     });
+
+    // Offline resilience for POST /seance/done
+    const endForm = $('g-end-form');
+    if (endForm) {
+      endForm.addEventListener('submit', async (e) => {
+        if (navigator.onLine) return;
+        e.preventDefault();
+        const rpeChecked = endForm.querySelector('input[name="rpe"]:checked');
+        const payload = {
+          session_type: sessionType,
+          rpe: rpeChecked ? rpeChecked.value : 'right',
+          logs: Object.values(perfLogs),
+        };
+        try {
+          const k = 'smartcoach.pending_done';
+          const q = JSON.parse(localStorage.getItem(k) || '[]');
+          q.push(payload);
+          localStorage.setItem(k, JSON.stringify(q));
+          const msg = $('g-offline-msg');
+          msg.textContent = 'Hors-ligne détecté : séance et charges sauvegardées localement. Elles seront synchronisées automatiquement au retour du réseau.';
+          msg.classList.remove('hidden');
+          $('g-submit-done').disabled = true;
+        } catch (err) {}
+      });
+    }
   })();
 </script>
 {% endif %}

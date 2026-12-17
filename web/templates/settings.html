@@ -1,415 +1,498 @@
 {% extends "base.html" %}
-{% block title %}Reglages - Smart Coach{% endblock %}
+{% block title %}Réglages - Smart Coach{% endblock %}
 {% block content %}
 
 {% if saved %}
-<div class="card p-3 text-sm" style="border-color: var(--good); color: var(--good);">
-  Reglages enregistres.{% if note %} {{ note }}{% endif %}
+<div class="card p-4 text-sm" style="border-color: var(--good); color: var(--good);">
+  Réglages enregistrés.{% if note %} {{ note }}{% endif %}
 </div>
 {% endif %}
 
+<section class="card p-5 space-y-3">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="card-title text-base">{{ icon('sliders', 18) }} Réglages</h1>
+      <p class="text-xs mt-1" style="color: var(--muted);">Organisés par section — le bouton Enregistrer sauvegarde l'ensemble des préférences d'un coup.</p>
+    </div>
+    <div class="flex flex-wrap gap-1.5" role="tablist" aria-label="Sections des réglages">
+      <button type="button" class="filter-chip" data-stab="appearance" aria-pressed="true">Profil &amp; Apparence</button>
+      <button type="button" class="filter-chip" data-stab="goals" aria-pressed="false">Objectifs &amp; TDEE</button>
+      <button type="button" class="filter-chip" data-stab="planning" aria-pressed="false">Entraînement &amp; Planning</button>
+      <button type="button" class="filter-chip" data-stab="modules" aria-pressed="false">Modules</button>
+      <button type="button" class="filter-chip" data-stab="security" aria-pressed="false">Sources &amp; Sécurité</button>
+    </div>
+  </div>
+</section>
+
+{# IMPORTANT: Keep ALL POST /settings form inputs inside ONE <form> using `hidden`
+   instead of `disabled` so hidden tabs still submit every setting & checkbox cleanly! #}
 <form method="post" action="/settings" class="space-y-4">
 
-  <div class="card p-4 space-y-3">
-    <h2 class="font-semibold text-sm">Apparence</h2>
-    <p class="text-xs" style="color: var(--muted);">
-      Couleur d'accent du tableau de bord (boutons, onglet actif,
-      niveau). Clair ou sombre : bouton en haut à droite.
-    </p>
-    <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Couleur d'accent">
-      {% for value, label, fill in [("teal", "Vert sarcelle", "--teal-fill"), ("blue", "Bleu", "--brand-blue-fill")] %}
-      <label class="option btn justify-start cursor-pointer">
-        <input type="radio" name="accent" value="{{ value }}" class="sr-only"
-          {{ "checked" if (settings.accent or "teal") == value }}>
-        <span class="inline-block w-4 h-4 rounded-full shrink-0" style="background: var({{ fill }});"></span>
-        {{ label }}
-      </label>
-      {% endfor %}
-    </div>
-  </div>
-
-  <div class="card p-4 space-y-3">
-    <h2 class="font-semibold text-sm">Modules</h2>
-    <p class="text-xs" style="color: var(--muted);">
-      Les pages cochées sont dans le menu. Décocher en retire une du menu
-      sans rien effacer : ses données continuent d'être collectées, et elle
-      revient dès que tu la recoches.
-    </p>
-    <input type="hidden" name="modules_form" value="1">
-    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-      {% for path, ic, label in all_nav %}
-      <label class="option btn justify-start cursor-pointer {{ 'opacity-60' if path in always_shown }}">
-        <input type="checkbox" name="show:{{ path }}" value="1" class="sr-only"
-          {{ 'checked' if path not in hidden_pages }} {{ 'disabled checked' if path in always_shown }}>
-        {{ icon(ic, 15) }} {{ label }}
-      </label>
-      {% endfor %}
-    </div>
-  </div>
-
-  <div class="card p-4 space-y-3">
-    <h2 class="font-semibold text-sm">Objectifs</h2>
-    <label class="block text-sm">
-      Fuseau horaire
-      <input name="timezone" value="{{ settings.timezone }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Objectif de pas quotidien
-      <input name="step_goal" type="number" value="{{ settings.step_goal }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Objectif d'etages par jour
-      <input name="floors_goal" type="number" value="{{ settings.floors_goal }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Objectif de minutes d'intensite par semaine (modere = 1, intense = 2)
-      <input name="intensity_weekly_goal_min" type="number" value="{{ settings.intensity_weekly_goal_min }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Pente maximale du tapis (%) -- la marche monte jusqu'a cette pente
-      avant d'aller plus vite
-      <input name="treadmill_max_incline_pct" type="number" min="0" max="30" step="1"
-        value="{{ settings.treadmill_max_incline_pct or 15 }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Kettlebell (poids en kg -- vide = seulement le poids du corps ;
-      renseigne, les circuits passent au goblet squat, swing, rowing et
-      developpe)
-      <input name="kettlebell_kg" type="number" step="0.5" min="0" value="{{ settings.kettlebell_kg }}"
-        placeholder="12"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Circuits kettlebell
-      <select name="kettlebell_circuits"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-        {% for value, label in [("A", "Circuit A seulement (tout le corps : woodchop, tour de taille, goblet squat, soulevé de terre, rowing, tirage, curl, triceps, squeeze press)"), ("AB", "A et B, en alternance"), ("B", "Circuit B seulement (développé, rotation russe, triceps, pull-over, curl marteau, relevé de buste)")] %}
-        <option value="{{ value }}" {{ 'selected' if (settings.kettlebell_circuits or 'A') == value }}>{{ label }}</option>
+  <!-- TAB 1: Profil & Apparence -->
+  <div data-spanel="appearance" class="space-y-4">
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('sparkles', 16) }} Apparence &amp; couleur d'accent</h2>
+      <p class="text-xs" style="color: var(--muted);">
+        Couleur d'accent de l'interface (boutons, cadrans, graphiques). Clair ou sombre : bouton soleil/lune dans la barre du haut.
+      </p>
+      <div class="grid sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label="Couleur d'accent">
+        {% for value, label, fill in accents %}
+        <label class="option btn justify-start cursor-pointer">
+          <input type="radio" name="accent" value="{{ value }}" class="sr-only"
+            {{ "checked" if (settings.accent or "teal") == value }}>
+          <span class="inline-block w-4 h-4 rounded-full shrink-0" style="background: var({{ fill }});"></span>
+          {{ label }}
+        </label>
         {% endfor %}
-      </select>
-    </label>
-    <label class="flex items-start gap-2 text-sm">
-      <input type="checkbox" name="low_ceiling" value="1" class="mt-1" {{ 'checked' if settings.low_ceiling == '1' }}>
-      <span>Plafond bas : rien au-dessus de la tête
-        <span class="block text-xs" style="color: var(--muted);">Le développé debout ou à genou devient des pompes piquées, l'extension
-        triceps se fait allongé, le woodchop s'arrête à hauteur des yeux et les jumping jacks
-        se font bras à l'horizontale. Sur la montre aussi, dès le prochain envoi.</span></span>
-    </label>
-    <label class="block text-sm">
-      Message du matin
-      <select name="message_style"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-        {% for value, label in [("texte", "Rédigé par le coach : bilan d'hier, ce qui change et pourquoi, ce soir"), ("fiche", "Les mêmes points, sans rédaction (plus sec, jamais d'erreur de formulation)")] %}
-        <option value="{{ value }}" {{ 'selected' if (settings.message_style or 'texte') == value }}>{{ label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label class="block text-sm">
-      Langue du coach (fr / en)
-      <input name="language" value="{{ settings.language }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Proteines cible (g / kg -- du poids cible s'il est renseigne et plus bas, sinon du poids actuel)
-      <input name="protein_target_g_per_kg" value="{{ settings.protein_target_g_per_kg }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Lipides cible (g / kg -- meme poids de reference que les proteines)
-      <input name="fat_target_g_per_kg" value="{{ settings.fat_target_g_per_kg }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Hydratation cible (ml / kg de poids de corps)
-      <input name="hydration_target_ml_per_kg" value="{{ settings.hydration_target_ml_per_kg }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Poids cible (kg, optionnel -- sert aussi de base aux proteines et lipides)
-      <input name="target_weight_kg" value="{{ settings.target_weight_kg }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Objectif calories fixe (kcal / jour, optionnel -- vide = calcule
-      chaque jour d'apres ta depense et le rythme vise ci-dessous)
-      <input name="calorie_target_fixed_kcal" value="{{ settings.calorie_target_fixed_kcal }}"
-        type="number" min="1200" max="5000" step="10" placeholder="automatique"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Rythme vise (kg / semaine, negatif = perte)
-      <input name="weekly_weight_change_kg" value="{{ settings.weekly_weight_change_kg }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Duree max de seance (min) -- au-dela de la vitesse/reps max, la
-      seance s'allonge jusqu'a ce plafond
-      <input name="session_cap_min" type="number" min="10" max="240"
-        value="{{ settings.session_cap_min or 40 }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Remote rclone (export Health Connect -- ex. "gdrive:HealthConnectExports",
-      configure via <code>rclone config</code> sur le serveur ; sans ca,
-      pas/nutrition/hydratation/poids restent vides)
-      <input name="rclone_remote" value="{{ settings.rclone_remote }}"
-        placeholder="gdrive:HealthConnectExports"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Calendrier Google (nom affiche -- ex. "Sport", cree
-      automatiquement s'il n'existe pas encore)
-      <input name="calendar_name" value="{{ settings.calendar_name }}"
-        placeholder="Sport"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Calendrier verifie pour les conflits (optionnel -- vide = calendrier
-      principal du compte)
-      <input name="busy_calendar_name" value="{{ settings.busy_calendar_name }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Sujet ntfy (notifications)
-      <input name="ntfy_topic" value="{{ settings.ntfy_topic }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Adresse du site vue du téléphone (pour répondre en un tap depuis les
-      notifications : ta nuit le matin, ta séance le soir -- ex.
-      https://coach.mondomaine.fr ou http://192.168.1.20:8080 ; vide = pas
-      de boutons, la notification renvoie vers le site)
-      <input name="public_url" value="{{ settings.public_url }}" placeholder="https://..."
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Ville (meteo du jour -- optionnel, ex. "Lyon,FR")
-      <input name="city" value="{{ settings.city }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="block text-sm">
-      Malade jusqu'au (AAAA-MM-JJ, optionnel -- jusqu'a cette date incluse,
-      le coach propose du repos au lieu d'une seance ; vide = pas malade)
-      <input name="sick_until" value="{{ settings.sick_until }}"
-        placeholder="2026-10-05"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <label class="flex items-center justify-between text-sm">
-      Travail de bureau (pauses etirements/mini-exercices silencieux,
-      en semaine)
-      <input name="desk_job" type="checkbox" value="1"
-        {{ "checked" if settings.desk_job != "0" }}
-        class="rounded border" style="border-color: var(--border);">
-    </label>
-    <label class="flex items-center justify-between text-sm">
-      Le matin, demander comment j'ai dormi (ma reponse passe avant le
-      score de la montre)
-      <input name="ask_sleep" type="checkbox" value="1"
-        {{ "checked" if settings.ask_sleep != "0" }}
-        class="rounded border" style="border-color: var(--border);">
-    </label>
-    <label class="flex items-center justify-between text-sm">
-      Le soir, me rappeler d'ouvrir MyFitnessPal pour qu'il envoie ma
-      journée à Health Connect (si je note mes repas dedans)
-      <input name="remind_mfp_sync" type="checkbox" value="1"
-        {{ "checked" if settings.remind_mfp_sync != "0" }}
-        class="rounded border" style="border-color: var(--border);">
-    </label>
-    <label class="flex items-center justify-between text-sm">
-      Suivre le cycle menstruel (donnee Garmin, contexte coach uniquement)
-      <input name="track_menstrual_cycle" type="checkbox" value="1"
-        {{ "checked" if settings.track_menstrual_cycle == "1" }}
-        class="rounded border" style="border-color: var(--border);">
-    </label>
-  </div>
-
-  <div class="card p-4 space-y-3">
-    <h2 class="font-semibold text-sm">Depense energetique (TDEE / BMR)</h2>
-    {% set method = settings.tdee_method or ('bmr_actif' if settings.trust_device_tdee == '0' else 'montre') %}
-    <label class="block text-sm">
-      Base du calcul des calories
-      <select name="tdee_method" class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-        <option value="montre" {{ 'selected' if method == 'montre' }}>Montre : sa depense totale, sans les seances (par defaut)</option>
-        <option value="bmr_actif" {{ 'selected' if method == 'bmr_actif' }}>Metabolisme de base + calories actives de la montre</option>
-        <option value="formule" {{ 'selected' if method == 'formule' }}>Sans la montre : formule (taille, age, sexe, poids) x activite</option>
-      </select>
-    </label>
-    <label class="block text-sm">
-      Activite au quotidien, hors seances (pour la formule)
-      <select name="activity_factor" class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-        {% for value, label in [('1.2', 'Assis presque toute la journee'), ('1.3', 'Assis, avec un peu de marche (~7 000 pas)'), ('1.4', 'Souvent debout ou a marcher'), ('1.5', 'Travail physique')] %}
-        <option value="{{ value }}" {{ 'selected' if (settings.activity_factor or '1.3') == value }}>{{ label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    {% set current = method %}
-    {% set cls = '' %}
-{% if by_method %}
-  <div class="grid grid-cols-2 gap-2 {{ cls }}">
-    {% for key, label in [('montre', 'Avec la montre'), ('formule', 'Sans la montre')] %}
-    {% set m = by_method.get(key) %}
-    <div class="rounded-lg p-2.5 text-xs" style="background: var(--surface-2);{% if current == key %} outline: 2px solid var(--accent);{% endif %}">
-      <p class="caption">{{ label }}{% if current == key %} · utilisée{% endif %}</p>
-      {% if m %}
-      <p class="mt-1"><span class="num font-semibold text-sm" style="color: var(--text-primary);">{{ m.target_kcal }} kcal</span> d'objectif</p>
-      <p style="color: var(--muted);">pour {{ m.tdee_kcal }} kcal de dépense{{ ' hors séances' if key == 'montre' else '' }}</p>
-      {% else %}
-      <p class="mt-1" style="color: var(--muted);">{{ 'pas de dépense de la montre sur 7 jours' if key == 'montre' else 'il manque la taille, l\'âge ou le sexe' }}</p>
-      {% endif %}
+      </div>
     </div>
-    {% endfor %}
-  </div>
-{% endif %}
-    <p class="text-xs" style="color: var(--muted);">
-      Dans tous les cas, l'objectif retire ensuite le deficit pour ton rythme
-      vise ; un objectif calories fixe (plus haut) passe avant tout ca. La
-      formule a besoin de la taille, de l'age et du sexe ci-dessous (ou d'un
-      BMR manuel).
-    </p>
-    <label class="block text-sm">
-      BMR manuel (kcal/jour, optionnel -- utilise par les deux dernieres
-      bases ci-dessus, a la place de la formule ou de la montre)
-      <input name="bmr_manual_kcal" value="{{ settings.bmr_manual_kcal }}"
-        class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-    </label>
-    <div class="grid grid-cols-3 gap-2">
-      <label class="block text-sm">
-        Taille (cm)
-        <input name="height_cm" value="{{ settings.height_cm }}"
-          class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-      </label>
-      <label class="block text-sm">
-        Age
-        <input name="age_years" value="{{ settings.age_years }}"
-          class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-      </label>
-      <label class="block text-sm">
-        Sexe (M/F)
-        <input name="sex" value="{{ settings.sex }}"
-          class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-      </label>
+
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('message', 16) }} Coach, localisation &amp; habitudes</h2>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block text-sm">Fuseau horaire
+          <input name="timezone" value="{{ settings.timezone }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Ville (météo, ex. « Lyon,FR »)
+          <input name="city" value="{{ settings.city }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Langue du coach (fr / en)
+          <input name="language" value="{{ settings.language }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Style du message du matin
+          <select name="message_style" class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+            {% for value, label in [("texte", "Rédigé par le coach (bilan + explication)"), ("fiche", "Points factuels sans rédaction")] %}
+            <option value="{{ value }}" {{ 'selected' if (settings.message_style or 'texte') == value }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+
+      <div class="space-y-2.5 pt-2">
+        <label class="flex items-center justify-between gap-3 text-sm sc-tile p-3 cursor-pointer">
+          <span>Travail de bureau (pauses étirements silencieuses en semaine)</span>
+          <input name="desk_job" type="checkbox" value="1" {{ "checked" if settings.desk_job != "0" }}>
+        </label>
+        <label class="flex items-center justify-between gap-3 text-sm sc-tile p-3 cursor-pointer">
+          <span>Demander comment j'ai dormi le matin (prime sur le score montre)</span>
+          <input name="ask_sleep" type="checkbox" value="1" {{ "checked" if settings.ask_sleep != "0" }}>
+        </label>
+        <label class="flex items-center justify-between gap-3 text-sm sc-tile p-3 cursor-pointer">
+          <span>Rappel du soir pour synchroniser MyFitnessPal → Health Connect</span>
+          <input name="remind_mfp_sync" type="checkbox" value="1" {{ "checked" if settings.remind_mfp_sync != "0" }}>
+        </label>
+        <label class="flex items-center justify-between gap-3 text-sm sc-tile p-3 cursor-pointer">
+          <span>Bilan hebdomadaire du dimanche soir (notification ntfy)</span>
+          <input name="sunday_review_push" type="checkbox" value="1" {{ "checked" if settings.sunday_review_push != "0" }}>
+        </label>
+        <label class="flex items-center justify-between gap-3 text-sm sc-tile p-3 cursor-pointer">
+          <span>Défis du foyer (opt-in : partage série/pas/niveau avec ce serveur uniquement)</span>
+          <input name="social_opt_in" type="checkbox" value="1" {{ "checked" if settings.social_opt_in == "1" }}>
+        </label>
+        <label class="flex items-center justify-between gap-3 text-sm sc-tile p-3 cursor-pointer">
+          <span>Suivre le cycle menstruel (donnée Garmin, contexte coach uniquement)</span>
+          <input name="track_menstrual_cycle" type="checkbox" value="1" {{ "checked" if settings.track_menstrual_cycle == "1" }}>
+        </label>
+      </div>
     </div>
   </div>
 
-  <div class="card p-4 space-y-3">
-    <h2 class="font-semibold text-sm">Niveaux (surcharge manuelle)</h2>
-    {% for session_type, label in session_label_fr.items() %}
-    <label class="flex items-center justify-between text-sm">
-      {{ label }}
-      <input name="level_{{ session_type }}" type="number" min="0" max="10"
-        value="{{ levels[session_type] }}"
-        class="w-20 rounded-lg border px-3 py-1.5 text-sm bg-transparent text-right" style="border-color: var(--border);">
-    </label>
-    {% endfor %}
-  </div>
+  <!-- TAB 2: Objectifs & TDEE -->
+  <div data-spanel="goals" class="space-y-4" hidden>
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('target', 16) }} Activité &amp; Nutrition cible</h2>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block text-sm">Objectif de pas quotidien
+          <input name="step_goal" type="number" value="{{ settings.step_goal }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Objectif d'étages par jour
+          <input name="floors_goal" type="number" value="{{ settings.floors_goal }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Minutes d'intensité / semaine
+          <input name="intensity_weekly_goal_min" type="number" value="{{ settings.intensity_weekly_goal_min }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Poids cible (kg, optionnel)
+          <input name="target_weight_kg" value="{{ settings.target_weight_kg }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Rythme visé (kg / semaine, négatif = perte)
+          <input name="weekly_weight_change_kg" value="{{ settings.weekly_weight_change_kg }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Objectif calories fixe (kcal/j, vide = auto)
+          <input name="calorie_target_fixed_kcal" value="{{ settings.calorie_target_fixed_kcal }}"
+            type="number" min="1200" max="5000" step="10" placeholder="automatique"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Protéines cible (g / kg)
+          <input name="protein_target_g_per_kg" value="{{ settings.protein_target_g_per_kg }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Lipides cible (g / kg)
+          <input name="fat_target_g_per_kg" value="{{ settings.fat_target_g_per_kg }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm sm:col-span-2">Hydratation cible (ml / kg de poids de corps)
+          <input name="hydration_target_ml_per_kg" value="{{ settings.hydration_target_ml_per_kg }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+      </div>
+    </div>
 
-  <div class="card p-4 space-y-3">
-    <h2 class="font-semibold text-sm">Planning hebdo</h2>
-    <p class="text-xs" style="color: var(--muted);">
-      La <strong>séance</strong> décide de l'entraînement (montre, niveau,
-      message) ; le <strong>nom</strong> n'est que ce qui s'affiche dans
-      l'agenda. « Libre » = jour hors niveaux (repos, activité libre).
-    </p>
-    {% for weekday in range(7) %}
-    {% set day = schedule[weekday] %}
-    <div class="space-y-1">
-      <p class="text-xs font-medium" style="color: var(--text-secondary);">{{ weekday_names[weekday] }}</p>
-      <div class="grid grid-cols-2 gap-2">
-        <label class="text-[11px]" style="color: var(--muted);">Séance
-        <select name="schedule_{{ weekday }}_type" data-schedule-type="{{ weekday }}"
-          class="mt-0.5 w-full rounded-lg border px-2 py-1.5 text-xs bg-transparent" style="border-color: var(--border); color: var(--text-primary);">
-          <option value="" {{ "selected" if not day.session_type }}>libre</option>
-          {% for session_type, label in session_label_fr.items() %}
-          <option value="{{ session_type }}" {{ "selected" if day.session_type == session_type }}>{{ label }}</option>
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('flame', 16) }} Dépense énergétique (TDEE / BMR)</h2>
+      {% set method = settings.tdee_method or ('bmr_actif' if settings.trust_device_tdee == '0' else 'montre') %}
+      <label class="block text-sm">Base du calcul des calories
+        <select name="tdee_method" class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+          <option value="montre" {{ 'selected' if method == 'montre' }}>Montre : sa dépense totale hors séances (défaut)</option>
+          <option value="bmr_actif" {{ 'selected' if method == 'bmr_actif' }}>Métabolisme de base + calories actives montre</option>
+          <option value="formule" {{ 'selected' if method == 'formule' }}>Sans montre : formule (taille, âge, sexe, poids) × activité</option>
+        </select>
+      </label>
+      <label class="block text-sm">Activité quotidienne hors séances (formule)
+        <select name="activity_factor" class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+          {% for value, label in [('1.2', 'Assis presque toute la journée'), ('1.3', 'Assis, avec un peu de marche (~7 000 pas)'), ('1.4', 'Souvent debout ou à marcher'), ('1.5', 'Travail physique')] %}
+          <option value="{{ value }}" {{ 'selected' if (settings.activity_factor or '1.3') == value }}>{{ label }}</option>
           {% endfor %}
-        </select></label>
-        <label class="text-[11px]" style="color: var(--muted);">Nom dans l'agenda
-        <input name="schedule_{{ weekday }}_title" value="{{ day.title }}" data-schedule-title="{{ weekday }}"
-          class="mt-0.5 w-full rounded-lg border px-2 py-1.5 text-xs bg-transparent" style="border-color: var(--border); color: var(--text-primary);"></label>
+        </select>
+      </label>
+      {% if by_method %}
+      <div class="grid grid-cols-2 gap-2">
+        {% for key, label in [('montre', 'Avec la montre'), ('formule', 'Sans la montre')] %}
+        {% set m = by_method.get(key) %}
+        <div class="sc-tile p-3 text-xs" style="{% if method == key %}border: 1.5px solid var(--accent);{% endif %}">
+          <p class="caption">{{ label }}{% if method == key %} · utilisée{% endif %}</p>
+          {% if m %}
+          <p class="mt-1"><span class="num font-semibold text-sm">{{ m.target_kcal }} kcal</span> d'objectif</p>
+          <p style="color: var(--muted);">pour {{ m.tdee_kcal }} kcal de dépense{{ ' hors séances' if key == 'montre' else '' }}</p>
+          {% else %}
+          <p class="mt-1" style="color: var(--muted);">{{ 'pas de dépense sur 7 jours' if key == 'montre' else 'taille, âge ou sexe manquant' }}</p>
+          {% endif %}
+        </div>
+        {% endfor %}
       </div>
-      <div class="flex gap-2">
-        <input name="schedule_{{ weekday }}_start" type="time" value="{{ day.start }}"
-          class="rounded-lg border px-2 py-1.5 text-xs bg-transparent" style="border-color: var(--border);">
-        <input name="schedule_{{ weekday }}_duration" type="number" min="1" max="1440" value="{{ day.duration_min }}"
-          class="w-20 rounded-lg border px-2 py-1.5 text-xs bg-transparent text-right" style="border-color: var(--border);">
-        <span class="text-xs self-center" style="color: var(--muted);">min</span>
+      {% endif %}
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+        <label class="block text-sm">BMR manuel
+          <input name="bmr_manual_kcal" value="{{ settings.bmr_manual_kcal }}" placeholder="auto"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Taille (cm)
+          <input name="height_cm" value="{{ settings.height_cm }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Âge
+          <input name="age_years" value="{{ settings.age_years }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Sexe (M/F)
+          <input name="sex" value="{{ settings.sex }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
       </div>
     </div>
-    {% endfor %}
   </div>
 
-  <button type="submit" class="btn btn-primary w-full" style="padding: 0.75rem;">
-    Enregistrer
-  </button>
+  <!-- TAB 3: Entraînement & Planning -->
+  <div data-spanel="planning" id="planning" class="space-y-4" hidden>
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('kettlebell', 16) }} Équipement &amp; contraintes</h2>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block text-sm">Pente maximale du tapis (%)
+          <input name="treadmill_max_incline_pct" type="number" min="0" max="30" step="1"
+            value="{{ settings.treadmill_max_incline_pct or 15 }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Durée maximale d'une séance (min)
+          <input name="session_cap_min" type="number" min="10" max="240"
+            value="{{ settings.session_cap_min or 40 }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Kettlebell (kg — vide = poids du corps)
+          <input name="kettlebell_kg" type="number" step="0.5" min="0" value="{{ settings.kettlebell_kg }}" placeholder="12"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Circuits kettlebell
+          <select name="kettlebell_circuits" class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+            {% for value, label in [("A", "Circuit A seulement (complet)"), ("AB", "A et B en alternance"), ("B", "Circuit B seulement")] %}
+            <option value="{{ value }}" {{ 'selected' if (settings.kettlebell_circuits or 'A') == value }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+      <label class="flex items-start gap-2.5 text-sm sc-tile p-3 cursor-pointer">
+        <input type="checkbox" name="low_ceiling" value="1" class="mt-1" {{ 'checked' if settings.low_ceiling == '1' }}>
+        <span>Plafond bas : rien au-dessus de la tête
+          <span class="block text-xs mt-0.5" style="color: var(--muted);">Adapte développé, extension triceps, woodchop et jumping jacks (montre incluse).</span>
+        </span>
+      </label>
+      <label class="block text-sm">Malade jusqu'au (AAAA-MM-JJ, vide = non malade)
+        <input name="sick_until" value="{{ settings.sick_until }}" placeholder="2026-10-05"
+          class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+      </label>
+    </div>
+
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('trending-up', 16) }} Niveaux actuels (surcharge manuelle)</h2>
+      <div class="grid sm:grid-cols-2 gap-2.5">
+        {% for session_type, label in session_label_fr.items() %}
+        <label class="flex items-center justify-between gap-2 text-sm sc-tile p-2.5">
+          <span>{{ label }}</span>
+          <input name="level_{{ session_type }}" type="number" min="0" max="10" value="{{ levels[session_type] }}"
+            class="w-16 rounded-xl border px-2.5 py-1 text-sm text-right font-semibold num" style="border-color: var(--border);">
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('calendar', 16) }} Planning hebdomadaire</h2>
+      <p class="text-xs" style="color: var(--muted);">
+        La <strong>séance</strong> commande le moteur d'entraînement et la montre ; le <strong>nom</strong> s'affiche dans l'agenda.
+      </p>
+      <div class="space-y-3">
+        {% for weekday in range(7) %}
+        {% set day = schedule[weekday] %}
+        <div class="sc-tile p-3 space-y-2">
+          <p class="text-xs font-semibold">{{ weekday_names[weekday] }}</p>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <label class="text-[11px]" style="color: var(--muted);">Séance
+              <select name="schedule_{{ weekday }}_type" data-schedule-type="{{ weekday }}"
+                class="mt-0.5 w-full rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
+                <option value="" {{ "selected" if not day.session_type }}>libre</option>
+                {% for session_type, label in session_label_fr.items() %}
+                <option value="{{ session_type }}" {{ "selected" if day.session_type == session_type }}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label class="text-[11px]" style="color: var(--muted);">Nom dans l'agenda
+              <input name="schedule_{{ weekday }}_title" value="{{ day.title }}" data-schedule-title="{{ weekday }}"
+                class="mt-0.5 w-full rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
+            </label>
+          </div>
+          <div class="flex items-center gap-2">
+            <input name="schedule_{{ weekday }}_start" type="time" value="{{ day.start }}"
+              class="rounded-xl border px-2.5 py-1.5 text-xs num" style="border-color: var(--border);">
+            <input name="schedule_{{ weekday }}_duration" type="number" min="1" max="1440" value="{{ day.duration_min }}"
+              class="w-20 rounded-xl border px-2.5 py-1.5 text-xs text-right num" style="border-color: var(--border);">
+            <span class="text-xs" style="color: var(--muted);">min</span>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: Modules -->
+  <div data-spanel="modules" class="space-y-4" hidden>
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('database', 16) }} Modules affichés dans la navigation</h2>
+      <p class="text-xs" style="color: var(--muted);">
+        Décocher masque une page de la navigation sans rien supprimer : la collecte continue et l'URL directe reste accessible.
+      </p>
+      <input type="hidden" name="modules_form" value="1">
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        {% for path, ic, label in all_nav %}
+        <label class="option btn justify-start cursor-pointer {{ 'opacity-60' if path in always_shown }}">
+          <input type="checkbox" name="show:{{ path }}" value="1" class="sr-only"
+            {{ 'checked' if path not in hidden_pages }} {{ 'disabled checked' if path in always_shown }}>
+          {{ icon(ic, 15) }} {{ label }}
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 5 (in-form fields): Sync Sources & Notifications -->
+  <div data-spanel="security" class="space-y-4" hidden>
+    <div class="card p-5 space-y-3">
+      <h2 class="card-title">{{ icon('smartphone', 16) }} Synchronisation &amp; notifications</h2>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block text-sm">Remote rclone (Health Connect)
+          <input name="rclone_remote" value="{{ settings.rclone_remote }}" placeholder="gdrive:HealthConnectExports"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Calendrier Google (ex. « Sport »)
+          <input name="calendar_name" value="{{ settings.calendar_name }}" placeholder="Sport"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Calendrier conflits (optionnel)
+          <input name="busy_calendar_name" value="{{ settings.busy_calendar_name }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Sujet ntfy (notifications)
+          <input name="ntfy_topic" value="{{ settings.ntfy_topic }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm sm:col-span-2">Adresse du site vue du téléphone (boutons 1-tap)
+          <input name="public_url" value="{{ settings.public_url }}" placeholder="https://coach.mondomaine.fr"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="sticky bottom-20 md:bottom-4 z-10">
+    <button type="submit" class="btn btn-primary w-full py-3 text-sm font-semibold shadow-lg">
+      {{ icon('check', 15) }} Enregistrer les réglages
+    </button>
+  </div>
 </form>
 
-{% if is_admin and pending_users %}
-<div class="card p-4" style="border-color: var(--warning);">
-  <h2 class="font-semibold text-sm mb-3">Comptes en attente d'approbation</h2>
-  <div class="space-y-2">
-    {% for u in pending_users %}
-    <div class="flex items-center justify-between text-sm">
-      <span>{{ u.username }} <span class="text-xs" style="color: var(--muted);">{{ u.created_at[:10] }}</span></span>
-      <span class="flex gap-2">
-        <form method="post" action="/admin/users/{{ u.id }}/approve">
-          <button type="submit" class="text-xs px-3 py-1 rounded-full text-white" style="background: var(--good);">Approuver</button>
+<!-- TAB 1 (external): Coach Memory -->
+<div data-spanel="appearance" class="space-y-4 mt-4">
+  <div class="card p-5 space-y-3" id="memoire">
+    <h2 class="card-title">{{ icon('sparkles', 16) }} Mémoire du Coach</h2>
+    <p class="text-xs" style="color: var(--muted);">
+      Notes durables ou temporaires (objectif, course à venir, matériel absent…) transmises au brief du matin et au chat local.
+    </p>
+    {% if coach_memories %}
+    <ul class="space-y-2 text-xs">
+      {% for m in coach_memories %}
+      <li class="sc-tile p-3 flex items-center justify-between gap-2">
+        <span>{{ m.note }}{% if m.expires_at %} <span class="num" style="color: var(--muted);">· jusqu'au {{ m.expires_at[8:10] }}/{{ m.expires_at[5:7] }}</span>{% endif %}</span>
+        <form method="post" action="/memory/{{ m.id }}/delete">
+          <button class="link" style="color: var(--critical);">oublier</button>
         </form>
-        <form method="post" action="/admin/users/{{ u.id }}/reject">
-          <button type="submit" class="text-xs px-3 py-1 rounded-full border" style="border-color: var(--border); color: var(--critical);">Refuser</button>
-        </form>
-      </span>
-    </div>
-    {% endfor %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-xs" style="color: var(--muted);">Aucune note en mémoire.</p>
+    {% endif %}
+    <form method="post" action="/memory/add" class="grid sm:grid-cols-4 gap-2 items-end text-xs">
+      <label class="grid gap-1 sm:col-span-3">Nouvelle note pour le coach
+        <input name="note" required maxlength="300" placeholder="Ex. Je prépare un 10 km le 15 mai ; pas d'haltères cette semaine"
+               class="rounded-xl border px-3 py-2 text-xs" style="border-color: var(--border);">
+      </label>
+      <label class="grid gap-1">Durée (j, opt.)
+        <input name="days" type="number" min="1" max="365" placeholder="permanent"
+               class="rounded-xl border px-2.5 py-2 text-xs num" style="border-color: var(--border);">
+      </label>
+      <button class="btn btn-primary btn-sm sm:col-span-4 justify-center">{{ icon('plus', 13) }} Enregistrer dans la mémoire du coach</button>
+    </form>
   </div>
 </div>
-{% endif %}
 
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-1">Passkeys</h2>
-  <p class="text-xs mb-3" style="color: var(--muted);">
-    Connexion sans mot de passe (empreinte, visage, cle de securite).
-    Necessite HTTPS (ou localhost).
-  </p>
-  <div class="space-y-2">
-    {% for pk in passkeys %}
-    <div class="flex items-center justify-between text-sm">
-      <span>&#128273; {{ pk.label or "Passkey" }}
-        <span class="text-xs" style="color: var(--muted);">{{ pk.created_at[:10] }}</span></span>
-      <form method="post" action="/passkey/delete">
-        <input type="hidden" name="credential_id" value="{{ pk.credential_id }}">
-        <button type="submit" class="text-xs px-3 py-1 rounded-full border" style="border-color: var(--border); color: var(--critical);">Supprimer</button>
-      </form>
+<!-- TAB 3 (external): Quick Summary of Travel & Injuries -->
+<div data-spanel="planning" class="space-y-4 mt-4" hidden>
+  <div class="card p-5 flex flex-wrap items-center justify-between gap-3">
+    <div class="text-xs space-y-1">
+      <p class="card-title text-sm">{{ icon('bandage', 15) }} Blessures &amp; {{ icon('plane', 15) }} Déplacements</p>
+      <p style="color: var(--muted);">
+        {{ active_injuries | length }} zone(s) sensible(s) active(s) · {{ travel_periods | length }} déplacement(s) enregistré(s).
+      </p>
     </div>
-    {% else %}
-    <p class="text-sm" style="color: var(--muted);">Aucune passkey enregistree.</p>
-    {% endfor %}
+    <a href="/programme#blessures" class="btn btn-sm">Gérer dans Programme {{ icon('arrow-right', 13) }}</a>
   </div>
-  <button type="button" id="addPasskeyBtn"
-    class="mt-3 text-xs px-3 py-1.5 rounded-full " style="background: var(--accent); color: var(--on-accent);">
-    Ajouter une passkey
-  </button>
-  <p id="passkeyMsg" class="text-xs mt-2 hidden"></p>
 </div>
 
-<div class="card p-4">
-  <h2 class="font-semibold text-sm mb-3">Etat de l'ingestion</h2>
-  <div class="space-y-2">
-    {% for row in ingest_status %}
-    <div class="flex items-center justify-between text-sm">
-      <span style="color: var(--text-secondary);">{{ row.table_name }}</span>
-      <span class="flex items-center gap-2">
-        <span class="text-xs" style="color: var(--muted);">{{ row.ran_at[:16].replace('T', ' ') }}</span>
-        <span class="font-medium">{{ row.row_count }}</span>
-      </span>
+<!-- TAB 5 (external forms/status): Admin Approvals, Doctor Diagnostic, Passkeys, Ingestion -->
+<div data-spanel="security" id="security" class="space-y-4 mt-4" hidden>
+  <div class="card p-5 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h2 class="card-title">{{ icon('stethoscope', 16) }} Rapport médical imprimable</h2>
+      <p class="text-xs mt-0.5" style="color: var(--muted);">
+        Fiche de synthèse 30 ou 90 jours (observance médicaments, FC repos, VFC, sommeil, poids, tour de taille) prête pour ton médecin ou kiné.
+      </p>
     </div>
-    {% else %}
-    <p class="text-sm" style="color: var(--muted);">Aucune synchronisation pour l'instant.</p>
-    {% endfor %}
+    <a href="/rapport-medical" class="btn btn-primary btn-sm">{{ icon('printer', 14) }} Ouvrir le rapport</a>
+  </div>
+
+  {% if is_admin %}
+  <div class="card p-5 space-y-3" id="doctor-card">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="card-title">{{ icon('shield', 16) }} Diagnostic Système (doctor.py)</h2>
+        <p class="text-xs mt-0.5" style="color: var(--muted);">Disque, base, fraîcheur des syncs, expiration des jetons Garmin, modules.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" id="btn-doctor-full" class="btn btn-sm">{{ icon('refresh', 13) }} Diagnostic complet (avec réseau)</button>
+        <form method="post" action="/admin/sync">
+          <button class="btn btn-primary btn-sm">{{ icon('zap', 13) }} Forcer synchro</button>
+        </form>
+      </div>
+    </div>
+    <div id="doctor-list" class="grid sm:grid-cols-2 gap-2">
+      {% for chk in doctor_checks %}
+      <div class="sc-tile p-2.5 flex items-center justify-between gap-2 text-xs">
+        <span class="font-medium truncate">{{ chk.name }}</span>
+        <span class="badge shrink-0" style="--badge: var(--{{ 'good' if chk.level == 'ok' else 'warning' if chk.level == 'warn' else 'critical' }});">
+          {{ chk.level | upper }}{% if chk.detail %} · {{ chk.detail[:32] }}{% endif %}
+        </span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if is_admin and pending_users %}
+  <div class="card p-5" style="border-color: var(--warning);">
+    <h2 class="card-title mb-3">{{ icon('shield', 16) }} Comptes en attente d'approbation</h2>
+    <div class="space-y-2">
+      {% for u in pending_users %}
+      <div class="flex items-center justify-between text-sm sc-tile p-2.5">
+        <span><strong>{{ u.username }}</strong> <span class="text-xs num" style="color: var(--muted);">{{ u.created_at[:10] }}</span></span>
+        <span class="flex gap-2">
+          <form method="post" action="/admin/users/{{ u.id }}/approve">
+            <button type="submit" class="btn btn-sm" style="background: var(--good); color: var(--on-accent);">Approuver</button>
+          </form>
+          <form method="post" action="/admin/users/{{ u.id }}/reject">
+            <button type="submit" class="btn btn-sm" style="color: var(--critical);">Refuser</button>
+          </form>
+        </span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card p-5">
+    <h2 class="card-title mb-1">{{ icon('key', 16) }} Passkeys (WebAuthn)</h2>
+    <p class="text-xs mb-3" style="color: var(--muted);">
+      Connexion biométrique ou clé matérielle sans mot de passe (HTTPS ou localhost requis).
+    </p>
+    <div class="space-y-2">
+      {% for pk in passkeys %}
+      <div class="flex items-center justify-between text-sm sc-tile p-2.5">
+        <span class="inline-flex items-center gap-2">{{ icon('key', 14) }} <span>{{ pk.label or "Passkey" }}</span>
+          <span class="text-xs num" style="color: var(--muted);">{{ pk.created_at[:10] }}</span></span>
+        <form method="post" action="/passkey/delete">
+          <input type="hidden" name="credential_id" value="{{ pk.credential_id }}">
+          <button type="submit" class="btn btn-sm" style="color: var(--critical);">Supprimer</button>
+        </form>
+      </div>
+      {% else %}
+      <p class="text-sm" style="color: var(--muted);">Aucune passkey enregistrée.</p>
+      {% endfor %}
+    </div>
+    <button type="button" id="addPasskeyBtn" class="btn btn-primary btn-sm mt-3">
+      {{ icon('plus', 13) }} Ajouter une passkey
+    </button>
+    <p id="passkeyMsg" class="text-xs mt-2 hidden"></p>
+  </div>
+
+  <div class="card p-5">
+    <h2 class="card-title mb-3">{{ icon('database', 16) }} État de l'ingestion</h2>
+    <div class="space-y-1.5">
+      {% for row in ingest_status %}
+      <div class="flex items-center justify-between text-xs sc-tile p-2.5">
+        <span class="font-medium">{{ row.table_name }}</span>
+        <span class="flex items-center gap-3 num">
+          <span style="color: var(--muted);">{{ row.ran_at[:16].replace('T', ' ') }}</span>
+          <span class="font-semibold">{{ row.row_count }}</span>
+        </span>
+      </div>
+      {% else %}
+      <p class="text-sm" style="color: var(--muted);">Aucune synchronisation pour l'instant.</p>
+      {% endfor %}
+    </div>
   </div>
 </div>
 
@@ -417,11 +500,57 @@
 
 {% block scripts %}
 <script>
-  // Picking a session renames the day after it, unless the name was
-  // made up by hand: the name alone never changes the session.
+  // Settings section tabs (supports #planning & #security hash links)
+  (() => {
+    const btns = document.querySelectorAll('[data-stab]');
+    const showTab = (tab) => {
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.stab === tab)));
+      document.querySelectorAll('[data-spanel]').forEach((p) => {
+        p.hidden = p.dataset.spanel !== tab;
+      });
+    };
+    btns.forEach((b) => b.addEventListener('click', () => showTab(b.dataset.stab)));
+    const applyHash = () => {
+      if (location.hash === '#planning') showTab('planning');
+      else if (location.hash === '#security') showTab('security');
+    };
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+  })();
+
+  // Admin full diagnostic button
+  const docBtn = document.getElementById('btn-doctor-full');
+  if (docBtn) {
+    docBtn.addEventListener('click', async () => {
+      docBtn.disabled = true;
+      try {
+        const res = await fetch('/admin/doctor/run', { method: 'POST', credentials: 'same-origin' });
+        const data = await res.json();
+        const list = document.getElementById('doctor-list');
+        if (res.ok && data.checks && list) {
+          list.replaceChildren(...data.checks.map((c) => {
+            const row = document.createElement('div');
+            row.className = 'sc-tile p-2.5 flex items-center justify-between gap-2 text-xs';
+            const left = document.createElement('span');
+            left.className = 'font-medium truncate';
+            left.textContent = c.name;
+            const badge = document.createElement('span');
+            badge.className = 'badge shrink-0';
+            const tone = c.level === 'ok' ? 'good' : (c.level === 'warn' ? 'warning' : 'critical');
+            badge.style.setProperty('--badge', `var(--${tone})`);
+            badge.textContent = c.level.toUpperCase() + (c.detail ? ' · ' + c.detail.slice(0, 32) : '');
+            row.append(left, badge);
+            return row;
+          }));
+        }
+      } catch (e) {}
+      docBtn.disabled = false;
+    });
+  }
+
+  // Auto-rename schedule title when picking session type
   document.querySelectorAll("[data-schedule-type]").forEach((select) => {
-    const title = document.querySelector(
-      `[data-schedule-title="${select.dataset.scheduleType}"]`);
+    const title = document.querySelector(`[data-schedule-title="${select.dataset.scheduleType}"]`);
     const known = () => Array.from(select.options).map((o) => o.text);
     select.addEventListener("change", () => {
       if (!title.value || known().includes(title.value) || title.dataset.auto) {
@@ -430,8 +559,8 @@
       }
     });
   });
-</script>
-<script>
+
+  // Passkey registration
   const b64uToBuf = (s) => Uint8Array.from(
     atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
   const bufToB64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b)))
@@ -446,7 +575,7 @@
       options.user.id = b64uToBuf(options.user.id);
       (options.excludeCredentials || []).forEach(c => c.id = b64uToBuf(c.id));
       const cred = await navigator.credentials.create({ publicKey: options });
-      const label = prompt("Nom de cette passkey (ex. telephone) :") || "";
+      const label = prompt("Nom de cette passkey (ex. téléphone) :") || "";
       const resp = await fetch("/passkey/register", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label, credential: {
@@ -459,22 +588,12 @@
         }}),
       });
       if (resp.ok) { location.reload(); return; }
-      msg.textContent = (await resp.json()).error || "Echec de l'enregistrement";
-      msg.style.color = "var(--critical)";
-      msg.classList.remove("hidden");
+      msg.textContent = (await resp.json()).error || "Erreur d'enregistrement";
+      msg.style.color = "var(--critical)"; msg.classList.remove("hidden");
     } catch (e) {
-      msg.textContent = e.message || "Enregistrement annule";
-      msg.style.color = "var(--critical)";
-      msg.classList.remove("hidden");
+      msg.textContent = e.message || "Annulé";
+      msg.style.color = "var(--muted)"; msg.classList.remove("hidden");
     }
-  });
-</script>
-<script>
-  // Preview the accent as soon as it is picked; saved with the form.
-  document.querySelectorAll('input[name="accent"]').forEach((radio) => {
-    radio.addEventListener('change', () => {
-      document.documentElement.setAttribute('data-accent', radio.value);
-    });
   });
 </script>
 {% endblock %}

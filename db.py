@@ -864,6 +864,107 @@ CREATE TABLE IF NOT EXISTS coach_log (
     values_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_coach_log_user_date ON coach_log(user_id, local_date);
+
+-- Real loads (kg x reps or duration) logged during guided sessions, with PR flags.
+CREATE TABLE IF NOT EXISTS exercise_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    session_type TEXT,
+    move_key TEXT NOT NULL,
+    move_name TEXT NOT NULL,
+    set_index INTEGER NOT NULL DEFAULT 1,
+    weight_kg REAL,
+    reps INTEGER,
+    duration_sec INTEGER,
+    is_pr INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_exercise_logs_user_move ON exercise_logs(user_id, move_key, local_date);
+
+-- Sensitive areas / temporary injuries that adapt exercise selection & coaching context.
+CREATE TABLE IF NOT EXISTS injuries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    muscle TEXT NOT NULL,
+    note TEXT,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_injuries_user_active ON injuries(user_id, active, end_date);
+
+-- Travel / vacation periods (bodyweight fallback, muted routine nudges, frozen streak).
+CREATE TABLE IF NOT EXISTS travel_periods (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    bodyweight_only INTEGER NOT NULL DEFAULT 1,
+    mute_nudges INTEGER NOT NULL DEFAULT 1,
+    freeze_streak INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_travel_user_dates ON travel_periods(user_id, start_date, end_date);
+
+-- Saved favorite meals / snacks for 1-tap logging.
+CREATE TABLE IF NOT EXISTS meal_favorites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    kcal INTEGER NOT NULL,
+    protein_g INTEGER NOT NULL DEFAULT 0,
+    carbs_g INTEGER NOT NULL DEFAULT 0,
+    fat_g INTEGER NOT NULL DEFAULT 0,
+    meal_type INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meal_fav_user ON meal_favorites(user_id, name);
+
+-- Planned high-calorie days buffered across the Mon-Sun week (calorie banking).
+CREATE TABLE IF NOT EXISTS calorie_bank (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    event_date TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    extra_kcal INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(user_id, event_date)
+);
+CREATE INDEX IF NOT EXISTS idx_calorie_bank_user_date ON calorie_bank(user_id, event_date);
+
+-- Quick daily lifestyle/feeling tags feeding personal correlation detection.
+CREATE TABLE IF NOT EXISTS day_tags (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, local_date, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_day_tags_user_date ON day_tags(user_id, local_date);
+
+-- Short-term or durable user notes remembered by the coach & morning brief.
+CREATE TABLE IF NOT EXISTS coach_memory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,
+    expires_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_coach_memory_user ON coach_memory(user_id, expires_at);
+
+-- Privacy-safe friendly cheers between opted-in household accounts.
+CREATE TABLE IF NOT EXISTS social_nudges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    to_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'cheer',
+    message TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_social_nudges_to ON social_nudges(to_user_id, created_at);
 """
 
 # Per-user weekly plan: weekday ("0"=Monday ... "6"=Sunday) -> session
@@ -997,6 +1098,12 @@ DEFAULT_SETTINGS = {
     # unverified field names) as LLM context only, never ingested
     # otherwise.
     "track_menstrual_cycle": "0",
+    # Opt-in household leaderboard (streak/steps/quests only, never health data).
+    "social_opt_in": "0",
+    # JSON customizing Today card order & collapsed state (empty = default layout).
+    "home_layout": "",
+    # "1": send Sunday evening weekly review push summary.
+    "sunday_review_push": "1",
 }
 
 

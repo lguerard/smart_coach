@@ -3,19 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Creer un compte - Smart Coach</title>
-<meta name="theme-color" content="#18181b">
+<title>Créer un compte - Smart Coach</title>
+<meta name="theme-color" content="#0A0B0E">
 <link rel="icon" href="/static/icon-192.png" type="image/png">
 <script>
-  // The viewer's theme and last-seen accent, applied before first paint
-  // (no user is known yet; base.html remembers the accent locally).
   (() => {
     try {
       const root = document.documentElement;
       const theme = localStorage.getItem('theme');
       if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme);
       const accent = localStorage.getItem('accent');
-      if (accent === 'teal' || accent === 'blue') root.setAttribute('data-accent', accent);
+      if (accent === 'teal' || accent === 'blue' || accent === 'coral') root.setAttribute('data-accent', accent);
     } catch (e) {}
   })();
 </script>
@@ -26,43 +24,45 @@
 <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="min-h-screen flex items-center justify-center px-4">
-  <div class="card p-6 w-full max-w-sm" style="box-shadow: 0 10px 30px rgba(0,0,0,0.18);">
-    <div class="flex items-center gap-2 mb-6">
-      <img src="/static/icon-192.png" width="28" height="28" alt="" style="border-radius: 22%;">
-      <span class="font-semibold text-lg">Creer un compte</span>
+  <div class="card p-6 sm:p-7 w-full max-w-sm space-y-5">
+    <div class="flex items-center gap-3">
+      <svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect width="32" height="32" rx="10" style="fill: var(--accent);"/>
+        <path d="M17.5 6.5L9.5 17.5H15.5L14.5 25.5L22.5 14.5H16.5L17.5 6.5Z" style="fill: var(--on-accent);"/>
+      </svg>
+      <div>
+        <span class="font-semibold text-lg sc-display block leading-tight">Créer un compte</span>
+        <span class="text-xs" style="color: var(--muted);">Smart Coach</span>
+      </div>
     </div>
 
     {% if created %}
-    <p class="text-sm mb-4 p-2 rounded-lg" style="background: color-mix(in srgb, var(--good) 15%, transparent); color: var(--good);">
-      Compte cree. Vous pourrez vous connecter des que l'admin l'aura
-      approuve.
+    <p class="text-sm p-3 rounded-xl" style="background: var(--good-soft); color: var(--good);">
+      Compte créé. Tu pourras te connecter dès que l'admin l'aura approuvé.
     </p>
     {% endif %}
     {% if error %}
-    <p class="text-sm mb-4 p-2 rounded-lg" style="background: color-mix(in srgb, var(--critical) 15%, transparent); color: var(--critical);">
+    <p class="text-sm p-3 rounded-xl" style="background: var(--critical-soft); color: var(--critical);">
       {{ error }}
     </p>
     {% endif %}
 
-    <form method="post" action="/signup" class="space-y-3">
-      <label class="block text-sm">
-        Utilisateur
+    <form method="post" action="/signup" class="space-y-3.5">
+      <label class="block text-sm">Utilisateur
         <input name="username" required autofocus maxlength="40"
-          class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
+          class="mt-1 w-full rounded-xl border px-3 py-2.5 text-sm" style="border-color: var(--border);">
       </label>
-      <label class="block text-sm">
-        Mot de passe (8 caracteres minimum)
+      <label class="block text-sm">Mot de passe (8 caractères minimum)
         <input name="password" type="password" required minlength="8"
-          class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
+          class="mt-1 w-full rounded-xl border px-3 py-2.5 text-sm" style="border-color: var(--border);">
       </label>
-      <button type="submit"
-        class="btn btn-primary w-full mt-2" style="padding: 0.75rem;">
-        Creer le compte
+      <button type="submit" class="btn btn-primary w-full py-2.5">
+        Créer le compte
       </button>
     </form>
-    <p class="text-xs mt-4" style="color: var(--muted);">
-      Deja un compte ? <a href="/login" class="link">Se
-      connecter</a>.
+
+    <p class="text-xs" style="color: var(--muted);">
+      Déjà un compte ? <a href="/login" class="link">Se connecter</a>.
     </p>
   </div>
 </body>

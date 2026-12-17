@@ -2,172 +2,171 @@
 {% from "_bodymap.html" import body_figure %}
 {% block title %}Corps - Smart Coach{% endblock %}
 {% block content %}
-<style>
-  .privacy-blur { filter: blur(28px) saturate(0.4); transition: filter 0.2s; cursor: pointer; }
-  .privacy-blur.revealed { filter: none; }
-  .body-photo { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 0.75rem; background: var(--surface-1-solid); }
-  .analysis h3 { font-weight: 600; font-size: 0.875rem; margin-top: 0.75rem; margin-bottom: 0.25rem; }
-  .analysis p, .analysis li { font-size: 0.875rem; color: var(--text-secondary); }
-  .analysis ul { list-style: disc; padding-left: 1.1rem; }
-</style>
 
-<section class="card p-5 body-hero">
-  <div class="flex items-center gap-3">
-    <span class="session-icon" style="--day: var(--violet);">{{ icon('lock', 18) }}</span>
-    <div class="min-w-0">
-      <h1 class="text-lg font-semibold">Corps</h1>
-      <p class="text-xs" style="color: var(--text-secondary);">Ton tour de taille et tes photos, visibles par toi seul.</p>
+<!-- 1. Privacy Vault Hero + Reblur Control -->
+<section class="card p-5 space-y-3">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3 min-w-0">
+      <span class="session-icon" style="--day: var(--violet);">{{ icon('lock', 18) }}</span>
+      <div class="min-w-0">
+        <h1 class="text-lg font-semibold">Corps — Coffre privé</h1>
+        <p class="text-xs" style="color: var(--text-secondary);">Ton tour de taille et tes photos chiffrées, visibles par toi seul.</p>
+      </div>
     </div>
+    {% if photos %}
+    <button type="button" id="btn-reblur-all" class="btn btn-sm shrink-0">
+      {{ icon('eye-off', 14) }} Tout reflouter
+    </button>
+    {% endif %}
   </div>
-  <details class="fold mt-3">
-    <summary class="text-xs link cursor-pointer list-none flex items-center gap-1.5">{{ icon('shield', 13) }} Ce qui protège tes photos <span class="fold-chevron">{{ icon('chevron-down', 12) }}</span></summary>
+  <details class="fold">
+    <summary class="text-xs link cursor-pointer list-none inline-flex items-center gap-1.5">
+      {{ icon('shield', 13) }} Garanties de confidentialité <span class="fold-chevron">{{ icon('chevron-down', 12) }}</span>
+    </summary>
     <ul class="text-xs space-y-1 list-disc pl-4 mt-2" style="color: var(--muted);">
-      <li>Les photos sont <strong>chiffrées</strong> sur ton serveur, nettoyées de leurs métadonnées (GPS, appareil), et visibles par <strong>toi seul</strong> : aucun autre compte, même administrateur.</li>
-      <li>Elles n'apparaissent jamais dans les notifications, le calendrier ou le message du matin.</li>
-      <li>L'analyse envoie la photo au modèle d'IA configuré (Anthropic), <strong>uniquement</strong> si tu coches la case.</li>
-      <li>Elles restent floutées jusqu'à ce que tu tapes dessus, et se refloutent quand tu quittes l'onglet.</li>
-      <li>Tu peux tout supprimer à tout moment.</li>
+      <li>Photos <strong>chiffrées</strong> sur ton serveur, sans métadonnées EXIF/GPS, visibles par <strong>toi seul</strong> (y compris hors administrateurs).</li>
+      <li>Jamais incluses dans les notifications, l'agenda ou le message du matin.</li>
+      <li>L'analyse IA est strictement sur demande explicite.</li>
+      <li>Floutage automatique par défaut et re-floutage dès que tu quittes l'onglet.</li>
     </ul>
   </details>
 </section>
 
 {% if note %}
-<div class="card p-4"><p class="text-sm" style="color: var(--yellow);">{{ note }}</p></div>
+<div class="card p-4"><p class="text-sm" style="color: var(--warning);">{{ note }}</p></div>
 {% endif %}
 
-{% set wh = waist_history %}
-<section class="card p-5 space-y-3" id="taille">
-  <div class="flex items-center justify-between gap-2">
-    <h2 class="card-title">{{ icon('target', 16) }} Tour de taille</h2>
+<!-- 2. Waist Tracker + Focus Body Map -->
+<div class="sc-grid-2">
+  {% set wh = waist_history %}
+  <section class="card p-5 space-y-3" id="taille">
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="card-title">{{ icon('scale', 16) }} Tour de taille</h2>
+      {% if wh %}<span class="text-xs" style="color: var(--muted);">à jeun le matin</span>{% endif %}
+    </div>
     {% if wh %}
-    <span class="text-xs" style="color: var(--muted);">mesure chaque semaine, le matin à jeun</span>
+    <div class="grid grid-cols-3 gap-2">
+      <div class="metric has-pop" tabindex="0" style="--metric-color: var(--violet);">
+        <p class="caption">Dernier</p>
+        <p class="metric-value">{{ ('%.1f'|format(wh[0].cm)) | replace('.', ',') }}<span class="metric-unit">cm</span></p>
+        {{ sparkline(wh | reverse | map(attribute='cm') | list) }}
+        <div class="pop left" role="tooltip">Le {{ wh[0].date[8:10] }}/{{ wh[0].date[5:7] }}.</div>
+      </div>
+      <div class="metric has-pop" tabindex="0" style="--metric-color: var({{ '--good' if waist_trend and waist_trend.change_cm < 0 else '--warning' if waist_trend and waist_trend.change_cm > 0 else '--muted' }});">
+        <p class="caption">Sur 4 sem.</p>
+        <p class="metric-value">{% if waist_trend %}{{ '%+.1f'|format(waist_trend.change_cm) | replace('.', ',') }}<span class="metric-unit">cm</span>{% else %}<span style="color: var(--muted);">–</span>{% endif %}</p>
+        <div class="pop" role="tooltip">{% if waist_trend %}{{ waist_reading[waist_trend.reading] | capitalize }}{% else %}Encore une mesure dans 2-4 sem.{% endif %}</div>
+      </div>
+      <div class="metric has-pop" tabindex="0" style="--metric-color: var(--accent);">
+        <p class="caption">Total</p>
+        {% set first = wh[-1].cm %}
+        <p class="metric-value">{{ '%+.1f'|format(wh[0].cm - first) | replace('.', ',') }}<span class="metric-unit">cm</span></p>
+        <div class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">Depuis {{ ('%.1f'|format(first)) | replace('.', ',') }} cm ({{ wh[-1].date[8:10] }}/{{ wh[-1].date[5:7] }}).</div>
+      </div>
+    </div>
+    {% if waist_trend %}
+    <p class="text-xs" style="color: var(--text-secondary);">{{ waist_reading[waist_trend.reading] | capitalize }}{% if waist_trend.weight_change_kg is not none %} (poids {{ '%+.1f'|format(waist_trend.weight_change_kg) | replace('.', ',') }} kg){% endif %}.</p>
     {% endif %}
-  </div>
-  {% if wh %}
-  <div class="grid grid-cols-3 gap-2">
-    <div class="metric has-pop" tabindex="0" style="--metric-color: var(--violet);">
-      <p class="caption">Dernière mesure</p>
-      <p class="metric-value">{{ ('%.1f'|format(wh[0].cm)) | replace('.', ',') }}<span class="metric-unit">cm</span></p>
-      {{ sparkline(wh | reverse | map(attribute='cm') | list) }}
-      <div class="pop left" role="tooltip">Le {{ wh[0].date[8:10] }}/{{ wh[0].date[5:7] }}.<br><span style="color: var(--muted);">La courbe : tes {{ wh | length }} dernières mesures.</span></div>
-    </div>
-    <div class="metric has-pop" tabindex="0" style="--metric-color: var({{ '--good' if waist_trend and waist_trend.change_cm < 0 else '--warning' if waist_trend and waist_trend.change_cm > 0 else '--muted' }});">
-      <p class="caption">Sur 4 semaines</p>
-      <p class="metric-value">{% if waist_trend %}{{ '%+.1f'|format(waist_trend.change_cm) | replace('.', ',') }}<span class="metric-unit">cm</span>{% else %}<span style="color: var(--muted);">–</span>{% endif %}</p>
-      <div class="pop" role="tooltip">{% if waist_trend %}{{ waist_reading[waist_trend.reading] | capitalize }}{% if waist_trend.weight_change_kg is not none %} ; poids {{ '%+.1f'|format(waist_trend.weight_change_kg) | replace('.', ',') }} kg sur la même période{% endif %}.{% else %}Encore une mesure dans 2 à 4 semaines pour voir la tendance.{% endif %}</div>
-    </div>
-    <div class="metric has-pop" tabindex="0" style="--metric-color: var(--accent);">
-      <p class="caption">Depuis le début</p>
-      {% set first = wh[-1].cm %}
-      <p class="metric-value">{{ '%+.1f'|format(wh[0].cm - first) | replace('.', ',') }}<span class="metric-unit">cm</span></p>
-      <div class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">Depuis le {{ wh[-1].date[8:10] }}/{{ wh[-1].date[5:7] }} ({{ ('%.1f'|format(first)) | replace('.', ',') }} cm). Des trophées attendent à −3 et −8 cm.</div>
-    </div>
-  </div>
-  {% if waist_trend %}
-  <p class="text-sm">{{ waist_reading[waist_trend.reading] | capitalize }}{% if waist_trend.weight_change_kg is not none %}
-    (poids {{ '%+.1f'|format(waist_trend.weight_change_kg) | replace('.', ',') }} kg sur la même période){% endif %}.</p>
-  {% endif %}
-  {% else %}
-  <p class="text-xs" style="color: var(--text-secondary);">
-    Une fois par semaine, le matin à jeun, au niveau du nombril, le mètre
-    bien à plat sans serrer. La balance ne distingue pas le gras de l'eau et
-    du muscle ; le tour de taille, si.
-  </p>
-  {% endif %}
-  <form method="post" action="/body/waist" class="flex flex-wrap items-end gap-2">
-    <label class="text-xs grid gap-1">Date
-      <input type="date" name="date" value="{{ today }}" max="{{ today }}"
-        class="rounded-lg border px-2 py-1.5 text-sm" style="border-color: var(--border); background: var(--surface-1);">
-    </label>
-    <label class="text-xs grid gap-1">Tour de taille (cm)
-      <input type="number" name="cm" step="0.1" min="50" max="200" inputmode="decimal" required
-        value="{{ wh[0].cm if wh else '' }}"
-        class="w-28 rounded-lg border px-2 py-1.5 text-sm num" style="border-color: var(--border); background: var(--surface-1);">
-    </label>
-    <button class="btn btn-primary btn-sm">{{ icon('plus', 13) }} Enregistrer</button>
-  </form>
-  {% if wh %}
-  <details class="fold">
-    <summary class="text-xs link cursor-pointer list-none flex items-center gap-1.5">Toutes les mesures ({{ wh | length }}) <span class="fold-chevron">{{ icon('chevron-down', 12) }}</span></summary>
-    <ul class="mt-2">
-      {% for m in wh %}
-      <li class="row-hover flex items-center justify-between gap-2 text-sm">
-        <span class="num">{{ m.date[8:10] }}/{{ m.date[5:7] }}/{{ m.date[2:4] }}</span>
-        <span class="num font-semibold">{{ ('%.1f'|format(m.cm)) | replace('.', ',') }} cm</span>
-        <span class="num text-xs" style="color: var(--text-secondary);">{{ (('%.1f'|format(m.weight_kg)) | replace('.', ',')) ~ ' kg' if m.weight_kg is not none else '–' }}</span>
-        <form method="post" action="/body/waist" onsubmit="return confirm('Supprimer cette mesure ?');">
-          <input type="hidden" name="date" value="{{ m.date }}"><input type="hidden" name="delete" value="1">
-          <button class="text-xs link" style="color: var(--muted);" aria-label="Supprimer la mesure du {{ m.date }}">{{ icon('x', 12) }}</button>
-        </form>
-      </li>
+    {% else %}
+    <p class="text-xs" style="color: var(--text-secondary);">Une fois par semaine au niveau du nombril, sans serrer.</p>
+    {% endif %}
+    <form method="post" action="/body/waist" class="flex flex-wrap items-end gap-2">
+      <label class="text-xs grid gap-1">Date
+        <input type="date" name="date" value="{{ today }}" max="{{ today }}"
+          class="rounded-xl border px-2.5 py-1.5 text-sm" style="border-color: var(--border);">
+      </label>
+      <label class="text-xs grid gap-1">Tour (cm)
+        <input type="number" name="cm" step="0.1" min="50" max="200" inputmode="decimal" required
+          value="{{ wh[0].cm if wh else '' }}"
+          class="w-24 rounded-xl border px-2.5 py-1.5 text-sm num" style="border-color: var(--border);">
+      </label>
+      <button class="btn btn-primary btn-sm">{{ icon('plus', 13) }} Enregistrer</button>
+    </form>
+    {% if wh %}
+    <details class="fold">
+      <summary class="text-xs link cursor-pointer list-none inline-flex items-center gap-1.5">Toutes les mesures ({{ wh | length }}) <span class="fold-chevron">{{ icon('chevron-down', 12) }}</span></summary>
+      <ul class="mt-2 space-y-1">
+        {% for m in wh %}
+        <li class="row-hover flex items-center justify-between gap-2 text-xs">
+          <span class="num">{{ m.date[8:10] }}/{{ m.date[5:7] }}/{{ m.date[2:4] }}</span>
+          <span class="num font-semibold">{{ ('%.1f'|format(m.cm)) | replace('.', ',') }} cm</span>
+          <span class="num" style="color: var(--muted);">{{ (('%.1f'|format(m.weight_kg)) | replace('.', ',')) ~ ' kg' if m.weight_kg is not none else '–' }}</span>
+          <form method="post" action="/body/waist" onsubmit="return confirm('Supprimer cette mesure ?');">
+            <input type="hidden" name="date" value="{{ m.date }}"><input type="hidden" name="delete" value="1">
+            <button class="link" style="color: var(--muted);" aria-label="Supprimer">{{ icon('x', 12) }}</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </section>
+
+  {% if focus_fig %}
+  <section class="card p-5 space-y-2.5">
+    <h2 class="card-title">{{ icon('dumbbell', 16) }} Zones prioritaires (dernière analyse)</h2>
+    {{ body_figure(focus_fig, 190) }}
+    <p class="text-xs text-center" style="color: var(--muted);">{{ focus_labels | join(', ') }}</p>
+    {% if focus_moves %}
+    <p class="caption pt-2">Exercices ciblés</p>
+    <ul class="text-xs space-y-1" style="color: var(--text-secondary);">
+      {% for m in focus_moves %}
+      <li><strong style="color: var(--text-primary);">{{ m.name }}</strong> — {{ m.cue }}</li>
       {% endfor %}
     </ul>
-  </details>
-  {% endif %}
-</section>
-
-{% if focus_fig %}
-<div class="card p-5">
-  <h2 class="card-title mb-2">{{ icon('dumbbell', 16) }} À développer, d'après ta dernière analyse</h2>
-  {{ body_figure(focus_fig, 200) }}
-  <p class="text-xs mt-2 text-center" style="color: var(--muted);">{{ focus_labels | join(', ') }}</p>
-  {% if focus_moves %}
-  <h3 class="font-semibold text-sm mt-3">Dans tes séances, à ton niveau actuel</h3>
-  <ul class="text-sm mt-1 space-y-1" style="color: var(--text-secondary);">
-    {% for m in focus_moves %}
-    <li><span class="font-medium" style="color: var(--text-primary);">{{ m.name }}</span> — {{ m.cue }}</li>
-    {% endfor %}
-  </ul>
+    {% endif %}
+  </section>
   {% endif %}
 </div>
-{% endif %}
 
-<form method="post" action="/body/upload" enctype="multipart/form-data" class="card p-5 space-y-3"
-  onsubmit="var b=this.querySelector('button[type=submit]'); b.disabled=true; b.textContent=this.analyze.checked ? 'Analyse en cours (1-2 min)...' : 'Envoi...';">
-  <h2 class="card-title">{{ icon('plus', 16) }} Nouvelle photo</h2>
-  <p class="text-xs" style="color: var(--muted);">
-    Conseils : lumière de face, fond neutre, téléphone à hauteur de poitrine à ~2 m, corps entier, bras le long du corps. Même heure (le matin à jeun) et même endroit à chaque fois pour bien comparer.
-  </p>
-  <label class="dropzone">
-    {{ icon('plus', 20) }}
-    <span class="text-sm font-medium">Choisir une photo</span>
-    <span class="text-xs dropzone-name" style="color: var(--muted);">JPEG, PNG ou WebP</span>
-    <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required class="sr-only"
-      onchange="this.closest('.dropzone').querySelector('.dropzone-name').textContent = this.files[0] ? this.files[0].name : ''">
-  </label>
-  <label class="block text-sm">
-    Pose
-    <select name="pose" class="mt-1 w-full rounded-lg border px-3 py-2 text-sm bg-transparent" style="border-color: var(--border);">
-      {% for key, label in poses.items() %}
-      <option value="{{ key }}">{{ label|capitalize }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <label class="flex items-start gap-2 text-sm">
-    <input name="is_me" type="checkbox" value="1" required class="mt-1">
-    <span>C'est bien moi sur la photo, et je suis majeur.</span>
-  </label>
-  <label class="flex items-start gap-2 text-sm">
-    <input name="analyze" type="checkbox" value="1" checked class="mt-1">
-    <span>Analyser maintenant (la photo est envoyée au modèle d'IA pour l'analyse).</span>
-  </label>
-  <button type="submit" class="btn btn-primary">Enregistrer</button>
-</form>
+<!-- 3. Upload Photo Accordion -->
+<details class="card p-5 fold">
+  <summary class="card-title cursor-pointer list-none">{{ icon('plus', 16) }} Ajouter une photo chiffrée
+    <span class="fold-chevron ml-auto">{{ icon('chevron-down', 14) }}</span>
+  </summary>
+  <form method="post" action="/body/upload" enctype="multipart/form-data" class="space-y-3 mt-3"
+    onsubmit="var b=this.querySelector('button[type=submit]'); b.disabled=true; b.textContent=this.analyze.checked ? 'Analyse en cours (1-2 min)…' : 'Envoi…';">
+    <p class="text-xs" style="color: var(--muted);">
+      Lumière de face, fond neutre, téléphone à hauteur de poitrine à ~2 m, même heure à jeun.
+    </p>
+    <label class="dropzone">
+      {{ icon('camera', 20) }}
+      <span class="text-sm font-medium">Choisir une photo</span>
+      <span class="text-xs dropzone-name" style="color: var(--muted);">JPEG, PNG ou WebP</span>
+      <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required class="sr-only"
+        onchange="this.closest('.dropzone').querySelector('.dropzone-name').textContent = this.files[0] ? this.files[0].name : 'JPEG, PNG ou WebP'">
+    </label>
+    <label class="block text-sm">Pose
+      <select name="pose" class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+        {% for key, label in poses.items() %}
+        <option value="{{ key }}">{{ label|capitalize }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="flex items-start gap-2 text-sm">
+      <input name="is_me" type="checkbox" value="1" required class="mt-1">
+      <span>C'est bien moi sur la photo, et je suis majeur.</span>
+    </label>
+    <label class="flex items-start gap-2 text-sm">
+      <input name="analyze" type="checkbox" value="1" checked class="mt-1">
+      <span>Analyser maintenant (envoi au modèle IA configuré).</span>
+    </label>
+    <button type="submit" class="btn btn-primary">Enregistrer dans le coffre</button>
+  </form>
+</details>
 
+<!-- 4. Before / After Drag-Handle Comparator -->
 {% if photos | length >= 2 %}
-{# Before / after: two photos one over the other, a handle to slide.
-   Blurred like every photo here until tapped, blurred again when the
-   page is left. #}
 {% set newest = photos[0] %}
 {% set same_pose = photos | selectattr('pose', 'equalto', newest.pose) | list %}
 {% set oldest = same_pose[-1] if same_pose | length > 1 else photos[-1] %}
 <section class="card p-5 space-y-3">
   <div class="flex flex-wrap items-center justify-between gap-2">
-    <h2 class="card-title">{{ icon('activity', 16) }} Avant / après</h2>
+    <h2 class="card-title">{{ icon('eye', 16) }} Comparateur Avant / Après</h2>
     <div class="flex flex-wrap gap-2 text-xs">
       {% for side, chosen in [('before', oldest), ('after', newest)] %}
       <label class="flex items-center gap-1.5" style="color: var(--muted);">{{ 'Avant' if side == 'before' else 'Après' }}
-        <select data-compare="{{ side }}" class="rounded-lg border px-2 py-1 text-xs" style="border-color: var(--border);">
+        <select data-compare="{{ side }}" class="rounded-xl border px-2.5 py-1 text-xs" style="border-color: var(--border);">
           {% for p in photos %}
           <option value="{{ p.id }}" {{ 'selected' if p.id == chosen.id }}>{{ p.local_date[8:10] }}/{{ p.local_date[5:7] }}/{{ p.local_date[2:4] }} · {{ poses[p.pose] }}</option>
           {% endfor %}
@@ -176,26 +175,29 @@
       {% endfor %}
     </div>
   </div>
-  <div class="compare privacy-blur" id="compare" style="--cut: 50%;" title="Touche pour révéler">
+  <div class="compare privacy-blur" id="compare" style="--cut: 50%;" title="Touche l'image pour révéler · glisse la poignée">
     <img data-side="before" src="/body/photo/{{ oldest.id }}" alt="Photo privée, avant" loading="lazy">
     <img data-side="after" src="/body/photo/{{ newest.id }}" alt="Photo privée, après" loading="lazy">
     <span class="compare-line" aria-hidden="true"></span>
+    <span class="compare-handle" id="compare-handle" aria-hidden="true">↔</span>
     <span class="compare-tag left">avant</span><span class="compare-tag right">après</span>
   </div>
-  <input type="range" min="0" max="100" value="50" id="compare-range" class="w-full" aria-label="Glisser entre avant et après">
-  <p class="text-xs" style="color: var(--muted);">Touche l'image pour la révéler ; elle se refloute quand tu quittes l'onglet. Pour bien comparer : même pose, même lumière, même heure.</p>
+  <input type="range" min="0" max="100" value="50" id="compare-range" class="w-full" aria-label="Curseur avant / après">
+  <p class="text-xs" style="color: var(--muted);">Clique sur la photo pour révéler ou reflouter ; la poignée compare les deux prises.</p>
 </section>
 {% endif %}
 
+<!-- 5. Photo Timeline with 4 Scannable Analysis Tabs -->
 {% for photo in photos %}
 {% set a = photo.analysis %}
-<div class="card p-5 space-y-3">
-  <div class="flex items-center justify-between">
-    <p class="text-sm font-medium flex items-center gap-2">{{ icon('calendar', 14) }} {{ photo.local_date[8:10] }}/{{ photo.local_date[5:7] }}/{{ photo.local_date[:4] }}
+{% set pid = photo.id %}
+<article class="card p-5 space-y-3.5">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <p class="text-sm font-semibold flex items-center gap-2">{{ icon('calendar', 14) }} {{ photo.local_date[8:10] }}/{{ photo.local_date[5:7] }}/{{ photo.local_date[:4] }}
       <span class="badge" style="--badge: var(--violet);">{{ poses[photo.pose]|capitalize }}</span></p>
     <div class="flex gap-2">
       <form method="post" action="/body/{{ photo.id }}/analyze"
-        onsubmit="var b=this.querySelector('button'); b.disabled=true; b.textContent='Analyse...';">
+        onsubmit="var b=this.querySelector('button'); b.disabled=true; b.textContent='Analyse…';">
         <button class="btn btn-sm">{{ icon('refresh', 12) }} {{ 'Réanalyser' if a else 'Analyser' }}</button>
       </form>
       <form method="post" action="/body/{{ photo.id }}/delete" onsubmit="return confirm('Supprimer cette photo et son analyse ?');">
@@ -204,143 +206,202 @@
     </div>
   </div>
 
-  <img src="/body/photo/{{ photo.id }}" alt="Photo privée ({{ poses[photo.pose] }})" loading="lazy"
-    class="body-photo privacy-blur" onclick="this.classList.toggle('revealed')">
-
-  {% if photo.analysis_error %}
-  <p class="text-xs" style="color: var(--yellow);">Dernière analyse échouée : {{ photo.analysis_error }}</p>
-  {% endif %}
-
-  {% if a and not a.usable %}
-  <p class="text-sm" style="color: var(--yellow);">Photo non analysable : {{ a.unusable_reason }}</p>
-  {% elif a %}
-  <div class="analysis">
-    <p class="text-sm" style="color: var(--text-primary);">{{ a.summary }}</p>
-
-    {% if a.see_professional %}
-    <div class="mt-3 p-3 rounded-xl text-sm" style="background: color-mix(in srgb, var(--warning) 15%, transparent); color: var(--text-primary);">
-      ⚕️ {{ a.see_professional }}
+  <div class="sc-grid-7-5 items-start">
+    <div class="relative">
+      <img src="/body/photo/{{ photo.id }}" alt="Photo privée ({{ poses[photo.pose] }})" loading="lazy"
+        class="body-photo privacy-blur" onclick="this.classList.toggle('revealed')">
     </div>
-    {% endif %}
 
-    {% if a.progress_vs_previous %}
-    <h3>Évolution depuis la dernière photo</h3>
-    <p>{{ a.progress_vs_previous }}</p>
-    {% endif %}
+    <div class="space-y-3 min-w-0">
+      {% if photo.analysis_error %}
+      <p class="text-xs p-2.5 rounded-xl" style="background: var(--warning-soft); color: var(--warning);">Erreur d'analyse : {{ photo.analysis_error }}</p>
+      {% endif %}
 
-    {% if a.priorities %}
-    <h3>Tes priorités</h3>
-    <ol class="space-y-2 list-decimal pl-5">
-      {% for p in a.priorities %}
-      <li><span class="font-medium" style="color: var(--text-primary);">{{ p.title }}</span> — {{ p.why }}<br><span>👉 {{ p.how }}</span></li>
-      {% endfor %}
-    </ol>
-    {% endif %}
+      {% if a and not a.usable %}
+      <p class="text-sm" style="color: var(--warning);">Photo non analysable : {{ a.unusable_reason }}</p>
+      {% elif a %}
+      <div class="sc-seg w-full flex-wrap" data-body-tabs="{{ pid }}" role="tablist">
+        <button type="button" data-btab="synth" aria-pressed="true">Synthèse</button>
+        <button type="button" data-btab="posture" aria-pressed="false">Posture</button>
+        <button type="button" data-btab="comp" aria-pressed="false">Muscles &amp; Gras</button>
+        <button type="button" data-btab="advice" aria-pressed="false">Conseils</button>
+      </div>
 
-    {% if a.strengths %}
-    <h3>Ce qui va bien</h3>
-    <ul>{% for s in a.strengths %}<li>{{ s }}</li>{% endfor %}</ul>
-    {% endif %}
+      <div data-bpanel="{{ pid }}:synth" class="space-y-3 text-sm">
+        <p style="color: var(--text-primary);">{{ a.summary }}</p>
+        {% if a.see_professional %}
+        <div class="p-3 rounded-xl text-xs flex items-start gap-2" style="background: var(--warning-soft); color: var(--text-primary);">
+          <span style="color: var(--warning);">{{ icon('alert-triangle', 15) }}</span>
+          <span>{{ a.see_professional }}</span>
+        </div>
+        {% endif %}
+        {% if a.progress_vs_previous %}
+        <div class="sc-tile p-3">
+          <p class="caption mb-1">Évolution</p>
+          <p class="text-xs" style="color: var(--text-secondary);">{{ a.progress_vs_previous }}</p>
+        </div>
+        {% endif %}
+        {% if a.priorities %}
+        <div>
+          <p class="caption mb-1.5">Priorités</p>
+          <ol class="space-y-2 text-xs">
+            {% for p in a.priorities %}
+            <li class="sc-tile p-2.5">
+              <strong style="color: var(--text-primary);">{{ loop.index }}. {{ p.title }}</strong> — {{ p.why }}
+              <p class="mt-1 inline-flex items-center gap-1" style="color: var(--accent-text);">{{ icon('arrow-right', 12) }} {{ p.how }}</p>
+            </li>
+            {% endfor %}
+          </ol>
+        </div>
+        {% endif %}
+        {% if a.strengths %}
+        <div>
+          <p class="caption mb-1">Points forts</p>
+          <ul class="text-xs list-disc pl-4 space-y-0.5" style="color: var(--text-secondary);">
+            {% for s in a.strengths %}<li>{{ s }}</li>{% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+      </div>
 
-    {% if a.posture %}
-    <h3>Posture</h3>
-    <p>{{ a.posture.summary }}</p>
-    {% if a.posture.observations %}
-    <ul>
-      {% for o in a.posture.observations %}
-      <li><span class="font-medium">{{ o.area }}</span> : {{ o.finding }}{% if o.degree and o.degree != 'aucun' %} <span class="text-xs chip-{{ 'yellow' if o.degree == 'leger' else 'red' }} px-2 py-0.5 rounded-full">{{ o.degree }}</span>{% endif %}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-    {% endif %}
+      <div data-bpanel="{{ pid }}:posture" class="space-y-2.5 text-sm hidden">
+        {% if a.posture %}
+          <p class="text-xs" style="color: var(--text-primary);">{{ a.posture.summary }}</p>
+          {% if a.posture.observations %}
+          <ul class="space-y-1.5 text-xs">
+            {% for o in a.posture.observations %}
+            <li class="sc-tile p-2.5">
+              <strong>{{ o.area }}</strong> : {{ o.finding }}
+              {% if o.degree and o.degree != 'aucun' %}
+              <span class="chip-{{ 'yellow' if o.degree == 'leger' else 'red' }} px-2 py-0.5 rounded-full ml-1">{{ o.degree }}</span>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+        {% endif %}
+        {% if a.symmetry %}
+          <p class="caption pt-1">Symétrie</p>
+          <p class="text-xs" style="color: var(--text-secondary);">{{ a.symmetry }}</p>
+        {% endif %}
+      </div>
 
-    {% if a.muscle_balance %}
-    <h3>Développement musculaire</h3>
-    <div class="flex flex-wrap gap-2">
-      {% for m in a.muscle_balance if m.level != 'non visible' %}
-      <span class="text-xs px-3 py-1.5 rounded-full chip-{{ 'green' if m.level == 'developpe' else 'yellow' if m.level == 'moyen' else 'red' }}" title="{{ m.note }}">
-        {{ m.zone }} · {{ m.level }}
-      </span>
-      {% endfor %}
+      <div data-bpanel="{{ pid }}:comp" class="space-y-2.5 text-sm hidden">
+        {% if a.muscle_balance %}
+          <div class="flex flex-wrap gap-1.5">
+            {% for m in a.muscle_balance if m.level != 'non visible' %}
+            <span class="text-xs px-2.5 py-1 rounded-full chip-{{ 'green' if m.level == 'developpe' else 'yellow' if m.level == 'moyen' else 'red' }}" title="{{ m.note }}">
+              {{ m.zone }} · {{ m.level }}
+            </span>
+            {% endfor %}
+          </div>
+          <ul class="text-xs list-disc pl-4 space-y-0.5" style="color: var(--text-secondary);">
+            {% for m in a.muscle_balance if m.note and m.level != 'non visible' %}<li>{{ m.zone }} : {{ m.note }}</li>{% endfor %}
+          </ul>
+        {% endif %}
+        {% if a.body_fat_estimate and a.body_fat_estimate.high_pct %}
+          <div class="sc-tile p-3 text-xs">
+            <p class="caption mb-0.5">Taux de gras estimé</p>
+            <strong>{{ a.body_fat_estimate.low_pct|round|int }}–{{ a.body_fat_estimate.high_pct|round|int }} %</strong> (confiance {{ a.body_fat_estimate.confidence }}) — {{ a.body_fat_estimate.note }}
+          </div>
+        {% endif %}
+        {% if a.proportions %}<p class="text-xs" style="color: var(--text-secondary);"><strong>Proportions :</strong> {{ a.proportions }}</p>{% endif %}
+        {% if a.fat_distribution %}<p class="text-xs" style="color: var(--text-secondary);"><strong>Répartition :</strong> {{ a.fat_distribution }}</p>{% endif %}
+      </div>
+
+      <div data-bpanel="{{ pid }}:advice" class="space-y-2.5 text-xs hidden">
+        {% if a.training_advice %}
+          <p class="caption">Entraînement</p>
+          <ul class="list-disc pl-4 space-y-0.5" style="color: var(--text-secondary);">{% for t in a.training_advice %}<li><strong>{{ t.session_type }}</strong> : {{ t.advice }}</li>{% endfor %}</ul>
+        {% endif %}
+        {% if a.posture_exercises %}
+          <p class="caption pt-1">Exercices correctifs</p>
+          <ul class="list-disc pl-4 space-y-0.5" style="color: var(--text-secondary);">{% for e in a.posture_exercises %}<li><strong>{{ e.name }}</strong> — {{ e.how }} <span style="color: var(--muted);">({{ e.when }})</span></li>{% endfor %}</ul>
+        {% endif %}
+        {% if a.nutrition_advice %}
+          <p class="caption pt-1">Nutrition</p>
+          <ul class="list-disc pl-4 space-y-0.5" style="color: var(--text-secondary);">{% for n in a.nutrition_advice %}<li>{{ n }}</li>{% endfor %}</ul>
+        {% endif %}
+        {% if a.photo_tips %}
+          <p class="caption pt-1">Pour la prochaine photo</p>
+          <ul class="list-disc pl-4 space-y-0.5" style="color: var(--muted);">{% for t in a.photo_tips %}<li>{{ t }}</li>{% endfor %}</ul>
+        {% endif %}
+      </div>
+
+      <p class="text-[11px]" style="color: var(--muted);">Estimation visuelle par IA : ni un diagnostic, ni une mesure clinique.</p>
+      {% endif %}
     </div>
-    <ul class="mt-2">{% for m in a.muscle_balance if m.note and m.level != 'non visible' %}<li>{{ m.zone }} : {{ m.note }}</li>{% endfor %}</ul>
-    {% endif %}
-
-    {% if a.proportions %}<h3>Proportions</h3><p>{{ a.proportions }}</p>{% endif %}
-    {% if a.fat_distribution %}<h3>Répartition du gras</h3><p>{{ a.fat_distribution }}</p>{% endif %}
-
-    {% if a.body_fat_estimate and a.body_fat_estimate.high_pct %}
-    <h3>Taux de gras estimé</h3>
-    <p>
-      <span class="font-semibold" style="color: var(--text-primary);">{{ a.body_fat_estimate.low_pct|round|int }}–{{ a.body_fat_estimate.high_pct|round|int }} %</span>
-      (confiance {{ a.body_fat_estimate.confidence }}) — {{ a.body_fat_estimate.note }}
-    </p>
-    {% endif %}
-
-    {% if a.symmetry %}<h3>Symétrie</h3><p>{{ a.symmetry }}</p>{% endif %}
-
-    {% if a.training_advice %}
-    <h3>Entraînement</h3>
-    <ul>{% for t in a.training_advice %}<li><span class="font-medium">{{ t.session_type }}</span> : {{ t.advice }}</li>{% endfor %}</ul>
-    {% endif %}
-
-    {% if a.posture_exercises %}
-    <h3>Exercices correctifs</h3>
-    <ul>{% for e in a.posture_exercises %}<li><span class="font-medium">{{ e.name }}</span> — {{ e.how }} <span class="text-xs" style="color: var(--muted);">({{ e.when }})</span></li>{% endfor %}</ul>
-    {% endif %}
-
-    {% if a.nutrition_advice %}
-    <h3>Nutrition</h3>
-    <ul>{% for n in a.nutrition_advice %}<li>{{ n }}</li>{% endfor %}</ul>
-    {% endif %}
-
-    {% if a.photo_tips %}
-    <h3>Pour la prochaine photo</h3>
-    <ul>{% for t in a.photo_tips %}<li>{{ t }}</li>{% endfor %}</ul>
-    {% endif %}
-
-    <p class="text-xs mt-3" style="color: var(--muted);">
-      Estimation visuelle par IA, indicative : ni un diagnostic, ni une mesure.
-    </p>
   </div>
-  {% endif %}
-</div>
+</article>
 {% else %}
-<div class="card p-5 text-center">
-  <p class="text-sm" style="color: var(--muted);">Aucune photo pour l'instant.</p>
+<div class="card p-6 text-center">
+  <p class="text-sm" style="color: var(--muted);">Aucune photo enregistrée pour l'instant.</p>
 </div>
 {% endfor %}
 
 {% if photos %}
-<form method="post" action="/body/delete-all" class="text-center"
-  onsubmit="return confirm('Supprimer TOUTES tes photos et analyses ? C\'est definitif.');">
-  <button class="text-xs px-3 py-1.5 rounded-full border" style="border-color: var(--border); color: var(--critical);">Tout supprimer</button>
+<form method="post" action="/body/delete-all" class="text-center pt-2"
+  onsubmit="return confirm('Supprimer TOUTES tes photos et analyses ? C\'est définitif.');">
+  <button class="btn btn-sm" style="color: var(--critical);">Tout supprimer définitivement</button>
 </form>
 {% endif %}
 
 <script>
-  // Before / after: the slider moves the cut, the selects swap photos,
-  // a tap reveals (and hides again) both at once.
   (() => {
     const box = document.getElementById('compare');
-    if (!box) return;
+    const handle = document.getElementById('compare-handle');
     const range = document.getElementById('compare-range');
-    range.addEventListener('input', () => box.style.setProperty('--cut', range.value + '%'));
-    box.addEventListener('click', () => box.classList.toggle('revealed'));
-    document.querySelectorAll('[data-compare]').forEach((select) => select.addEventListener('change', () => {
-      box.querySelector(`img[data-side="${select.dataset.compare}"]`).src = '/body/photo/' + select.value;
-    }));
-  })();
-</script>
-<script>
-  // Shared office: anything revealed is blurred again as soon as the
-  // page is hidden (tab switch, phone locked, app switcher).
-  document.addEventListener("visibilitychange", function () {
-    if (document.hidden) {
-      document.querySelectorAll(".privacy-blur.revealed").forEach(function (img) {
-        img.classList.remove("revealed");
+    if (box && range) {
+      const setCut = (v) => {
+        const pct = Math.max(0, Math.min(100, v));
+        box.style.setProperty('--cut', pct + '%');
+        range.value = pct;
+      };
+      range.addEventListener('input', () => setCut(range.value));
+      box.addEventListener('click', (e) => {
+        if (e.target === handle) return;
+        box.classList.toggle('revealed');
       });
+      if (handle) {
+        let dragging = false;
+        handle.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          dragging = true;
+          handle.setPointerCapture(e.pointerId);
+        });
+        handle.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const r = box.getBoundingClientRect();
+          setCut(((e.clientX - r.left) / r.width) * 100);
+        });
+        handle.addEventListener('pointerup', () => { dragging = false; });
+        handle.addEventListener('pointercancel', () => { dragging = false; });
+      }
+      document.querySelectorAll('[data-compare]').forEach((select) => select.addEventListener('change', () => {
+        box.querySelector(`img[data-side="${select.dataset.compare}"]`).src = '/body/photo/' + select.value;
+      }));
     }
-  });
+
+    // Reblur all button
+    const reblurAll = () => {
+      document.querySelectorAll('.privacy-blur.revealed').forEach((el) => el.classList.remove('revealed'));
+    };
+    const reblurBtn = document.getElementById('btn-reblur-all');
+    if (reblurBtn) reblurBtn.addEventListener('click', reblurAll);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) reblurAll(); });
+
+    // Per-photo 4 AI analysis tabs
+    document.querySelectorAll('[data-body-tabs]').forEach((bar) => {
+      const pid = bar.dataset.bodyTabs;
+      const btns = bar.querySelectorAll('[data-btab]');
+      btns.forEach((b) => b.addEventListener('click', () => {
+        const t = b.dataset.btab;
+        btns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        document.querySelectorAll(`[data-bpanel^="${pid}:"]`).forEach((p) => {
+          p.classList.toggle('hidden', p.dataset.bpanel !== `${pid}:${t}`);
+        });
+      }));
+    });
+  })();
 </script>
 {% endblock %}

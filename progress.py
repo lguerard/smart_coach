@@ -650,6 +650,17 @@ def macro_targets(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
         result["calorie_target_kcal"] = fixed
         result["calorie_source"] = "fixed"
 
+    if calorie_target is not None:
+        bank_delta, bank_label = _calorie_bank_adjustment(conn, user_id, date)
+        if bank_delta:
+            adjusted = calorie_target + bank_delta
+            if bank_delta < 0:
+                adjusted = max(adjusted, CALORIE_FLOOR_KCAL)
+            result["calorie_bank_delta"] = adjusted - calorie_target
+            result["calorie_bank_label"] = bank_label
+            calorie_target = adjusted
+            result["calorie_target_kcal"] = calorie_target
+
     protein_ratio = db.get_setting(conn, user_id, "protein_target_g_per_kg")
     fat_ratio = db.get_setting(conn, user_id, "fat_target_g_per_kg")
     macro_kg = macro_weight_kg(conn, user_id, weight_kg)
@@ -671,6 +682,115 @@ def macro_targets(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
             weight_kg * float(hydration_ratio)
         )
     return result
+
+
+def _week_bounds(date: str) -> tuple[str, str]:
+    day = dt.date.fromisoformat(date)
+    mon = day - dt.timedelta(days=day.weekday())
+    sun = mon + dt.timedelta(days=6)
+    return mon.isoformat(), sun.isoformat()
+
+
+def add_calorie_bank(
+    conn: sqlite3.Connection, user_id: int, event_date: str, extra_kcal: int,
+    label: str = "",
+) -> int:
+    dt.date.fromisoformat(event_date)
+    extra = int(extra_kcal)
+    if extra < 100 or extra > 2000:
+        raise ValueError("Ajustement entre 100 et 2000 kcal.")
+    clean = (label or "Repas prévu").strip()[:100]
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    conn.execute(
+        "INSERT INTO calorie_bank (user_id, event_date, label, extra_kcal, created_at) "
+        "VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, event_date) DO UPDATE SET "
+        "label = excluded.label, extra_kcal = excluded.extra_kcal, created_at = excluded.created_at",
+        (user_id, event_date, clean, extra, now),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT id FROM calorie_bank WHERE user_id = ? AND event_date = ?",
+        (user_id, event_date),
+    ).fetchone()
+    return row["id"]
+
+
+def delete_calorie_bank(
+    conn: sqlite3.Connection, user_id: int, bank_id: int,
+) -> bool:
+    cur = conn.execute(
+        "DELETE FROM calorie_bank WHERE id = ? AND user_id = ?",
+        (bank_id, user_id),
+    )
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def week_calorie_bank(
+    conn: sqlite3.Connection, user_id: int, date: str,
+) -> list[dict]:
+    mon, sun = _week_bounds(date)
+    rows = conn.execute(
+        "SELECT id, event_date, label, extra_kcal FROM calorie_bank "
+        "WHERE user_id = ? AND event_date BETWEEN ? AND ? ORDER BY event_date",
+        (user_id, mon, sun),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _calorie_bank_adjustment(
+    conn: sqlite3.Connection, user_id: int, date: str,
+) -> tuple[int, str]:
+    events = week_calorie_bank(conn, user_id, date)
+    if not events:
+        return 0, ""
+    delta = 0.0
+    labels = []
+    for ev in events:
+        if ev["event_date"] == date:
+            delta += float(ev["extra_kcal"])
+            labels.append(ev["label"] or "Repas prévu")
+        else:
+            delta -= float(ev["extra_kcal"]) / 6.0
+            if not labels:
+                labels.append(f"Lissage ({ev['label'] or ev['event_date'][5:]})")
+    return round(delta), ", ".join(labels[:2])
+
+
+def weekly_nutrition_balance(
+    conn: sqlite3.Connection, user_id: int, end_date: str,
+) -> dict:
+    """Trailing 7-day nutrition adherence & calorie banking summary."""
+    end = dt.date.fromisoformat(end_date)
+    start = end - dt.timedelta(days=6)
+    rows = conn.execute(
+        "SELECT local_date, SUM(calories) AS kcal, SUM(protein_g) AS prot "
+        "FROM nutrition WHERE user_id = ? AND local_date BETWEEN ? AND ? "
+        "GROUP BY local_date ORDER BY local_date",
+        (user_id, start.isoformat(), end_date),
+    ).fetchall()
+    by_day = {r["local_date"]: dict(r) for r in rows if r["kcal"] is not None}
+    targets = macro_targets(conn, user_id, end_date) or {}
+    t_kcal = targets.get("calorie_target_kcal")
+    t_prot = targets.get("protein_target_g")
+    days_logged = len(by_day)
+    avg_kcal = round(sum(d["kcal"] for d in by_day.values()) / days_logged) if days_logged else None
+    avg_prot = round(sum((d["prot"] or 0) for d in by_day.values()) / days_logged) if days_logged else None
+    delta_total = None
+    if days_logged and t_kcal:
+        target_sum = sum(
+            (macro_targets(conn, user_id, d) or {}).get("calorie_target_kcal", t_kcal)
+            for d in by_day
+        )
+        delta_total = round(sum(d["kcal"] for d in by_day.values()) - target_sum)
+    return {
+        "days_logged": days_logged,
+        "avg_kcal": avg_kcal,
+        "avg_protein_g": avg_prot,
+        "target_kcal": t_kcal,
+        "target_protein_g": t_prot,
+        "kcal_delta_total": delta_total,
+    }
 
 
 def format_plan_header(targets: dict, language: str) -> str:
@@ -771,7 +891,12 @@ def intake_for_date(
         )
     garmin_hydration = garmin_hydration_for_date(conn, user_id, day)
     if garmin_hydration is not None:
-        result["hydration_ml"] = round(garmin_hydration)
+        app_water = conn.execute(
+            "SELECT COALESCE(SUM(volume_ml), 0) AS extra FROM hydration "
+            "WHERE user_id = ? AND local_date = ? AND uuid LIKE 'smartcoach-water-%'",
+            (user_id, day),
+        ).fetchone()["extra"] or 0
+        result["hydration_ml"] = round(garmin_hydration + app_water)
     else:
         hydration = conn.execute(
             "SELECT SUM(volume_ml) AS total FROM hydration WHERE "

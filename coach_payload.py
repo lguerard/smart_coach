@@ -12,6 +12,7 @@ the same message with a different phrasing, not a poorer one.
 import day_review
 import db
 import desk
+import life_modes
 import metrics
 import progress
 import sleep_analysis
@@ -80,6 +81,10 @@ def build_payload(
             conn, user_id, today, scheduled, today_session["level"],
             today_session.get("values") or {},
         )
+    injuries = life_modes.active_injuries(conn, user_id, today)
+    travel = life_modes.active_travel(conn, user_id, today)
+    tags = life_modes.tags_for_date(conn, user_id, today)
+    memories = life_modes.active_memories(conn, user_id, today)
     return {
         "date": today,
         "language": language,
@@ -126,5 +131,15 @@ def build_payload(
         **({"heavier_bell": hint} if (hint := training.heavier_bell_hint(
             conn, user_id)) else {}),
         **({"weather_today": weather_today} if weather_today else {}),
+        **({"active_injuries": [
+            {"zone": x["label"], "note": x["note"], "jusqu_au": x["end_date"]}
+            for x in injuries
+        ]} if injuries else {}),
+        **({"active_travel": {
+            "label": travel["label"], "jusqu_au": travel["end_date"],
+            "poids_du_corps": bool(travel.get("bodyweight_only")),
+        }} if travel else {}),
+        **({"day_tags_today": tags} if tags else {}),
+        **({"coach_memories": [m["note"] for m in memories]} if memories else {}),
         **metrics.history_snapshot(conn, user_id, today),
     }

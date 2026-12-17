@@ -2,9 +2,9 @@
   {% if error %}
     <p class="text-sm" style="color: var(--muted);">{{ error }}</p>
   {% elif entry %}
-    <p class="whitespace-pre-line leading-relaxed">{{ entry.message }}</p>
-    <p class="text-xs mt-3" style="color: var(--muted);">
-      Genere {{ entry.created_at[:16].replace('T', ' a ') }} UTC
+    <div class="text-sm sm:text-[15px] leading-relaxed whitespace-pre-line" style="color: var(--text-primary);">{{ entry.message }}</div>
+    <p class="text-xs mt-3 num" style="color: var(--muted);">
+      Généré le {{ entry.created_at[:16].replace('T', ' à ') }} UTC
     </p>
   {% endif %}
 </div>
