@@ -3505,6 +3505,8 @@ def settings_page(request: Request) -> HTMLResponse:
     nt_effective_url = nutritrace_api.effective_url(conn, user_id)
     nt_secret = (settings.get("nutritrace_webhook_secret") or "").strip()
     nt_token_set = bool((settings.get("nutritrace_api_token") or "").strip())
+    nt_api_error = (db.get_setting(
+        conn, user_id, nutritrace_api.API_ERROR_SETTING) or "").strip()
     nt_last_wh = (settings.get("nutritrace_last_webhook") or "").strip()
     nt_webhook_public = str(request.url_for("nutritrace_webhook", username=username))
     nt_webhook_docker = (
@@ -3534,6 +3536,7 @@ def settings_page(request: Request) -> HTMLResponse:
             "nt_effective_url": nt_effective_url,
             "nt_secret": nt_secret,
             "nt_token_set": nt_token_set,
+            "nt_api_error": nt_api_error,
             "nt_last_wh": nt_last_wh,
             "nt_configured": nutritrace_api.is_configured(conn, user_id),
             "nt_webhook_public": nt_webhook_public,
@@ -3770,10 +3773,28 @@ async def settings_nutritrace(request: Request):
     db.set_setting(conn, user_id, "nutritrace_url", cleaned_url)
 
     tok_raw = str(form.get("nutritrace_api_token") or "").strip()
+    token_note = ""
     if form.get("clear_token") == "1":
         db.set_setting(conn, user_id, "nutritrace_api_token", "")
+        db.set_setting(conn, user_id, nutritrace_api.API_ERROR_SETTING, "")
     elif tok_raw:
+        # Checked before it replaces the one kept: a browser filling the
+        # field with a saved password used to overwrite a working token
+        # without a word, and every sync then failed with 401.
+        ok, token_note = await run_in_threadpool(
+            nutritrace_api.check_token,
+            nutritrace_api.effective_url(conn, user_id), tok_raw)
+        if not ok:
+            conn.commit()
+            return RedirectResponse(
+                "/settings?" + urlencode({
+                    "saved": 1, "tab": "security",
+                    "note": f"Jeton non enregistré. {token_note}",
+                }) + "#nutritrace",
+                status_code=303,
+            )
         db.set_setting(conn, user_id, "nutritrace_api_token", tok_raw)
+        db.set_setting(conn, user_id, nutritrace_api.API_ERROR_SETTING, "")
 
     if not (db.get_setting(conn, user_id, "nutritrace_webhook_secret") or "").strip():
         nutritrace_api.ensure_webhook_secret(conn, user_id)
@@ -3782,7 +3803,7 @@ async def settings_nutritrace(request: Request):
     return RedirectResponse(
         "/settings?" + urlencode({
             "saved": 1, "tab": "security",
-            "note": "Configuration NutriTrace enregistrée.",
+            "note": ("Configuration NutriTrace enregistrée. " + token_note).strip(),
         }) + "#nutritrace",
         status_code=303,
     )

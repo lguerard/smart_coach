@@ -221,6 +221,19 @@ def main() -> None:
         "SELECT 1 FROM session_feedback WHERE user_id = ? AND local_date = ?",
         (uid, today)).fetchone() is not None
 
+    # 11. A browser-filled password is never saved as the NutriTrace token,
+    # and a refused token shows in Settings.
+    bad = client.post("/settings/nutritrace", data={
+        "action": "save", "nutritrace_url": "",
+        "nutritrace_api_token": "Motdepasse123!"}, follow_redirects=False)
+    assert bad.status_code == 303 and "Jeton+non+enregistr" in bad.headers["location"], bad.headers
+    conn = db.connect()
+    assert not (db.get_setting(conn, uid, "nutritrace_api_token") or "")
+    db.set_setting(conn, uid, "nutritrace_api_token", "nt_pat_" + "B" * 43)
+    db.set_setting(conn, uid, "nutritrace_api_error", "2026-12-18T09:00:00+00:00 HTTP 401")
+    conn.commit()
+    assert "refusé par NutriTrace" in client.get("/settings").text
+
     print("selfcheck_lumen_web.py: all checks passed")
 
 

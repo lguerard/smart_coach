@@ -539,10 +539,21 @@
         </label>
         <div class="space-y-1">
           <label class="block text-sm">Jeton API NutriTrace (<code class="text-xs">mcp:read</code>)
-            <input type="password" name="nutritrace_api_token" autocomplete="off"
+            {# Plain text on purpose: a password field gets the browser's
+               saved login filled in, which then replaced the token. #}
+            <input type="text" name="nutritrace_api_token" autocomplete="off"
+              autocapitalize="off" autocorrect="off" spellcheck="false"
+              data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
               placeholder="{{ 'nt_pat_… (déjà enregistré — laisser vide pour conserver)' if nt_token_set else 'nt_pat_…' }}"
               class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
           </label>
+          {% if nt_api_error %}
+          <p class="text-xs" style="color: var(--critical);">
+            Le jeton enregistré est refusé par NutriTrace ({{ nt_api_error[:19].replace('T', ' ') }} UTC) :
+            seuls les ajouts arrivent, par webhook, sans les modifications ni les suppressions.
+            Crée un nouveau jeton dans NutriTrace et colle-le ici en entier.
+          </p>
+          {% endif %}
           {% if nt_token_set %}
           <label class="inline-flex items-center gap-1.5 text-xs cursor-pointer" style="color: var(--muted);">
             <input type="checkbox" name="clear_token" value="1"> Effacer le jeton enregistré
