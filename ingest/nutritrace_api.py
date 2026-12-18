@@ -25,6 +25,7 @@ import hashlib
 import hmac
 import math
 import os
+import re
 import secrets
 import sqlite3
 import sys
@@ -48,6 +49,13 @@ DEFAULT_LOOKBACK_DAYS = 3
 HTTP_TIMEOUT_SEC = 10
 _MEAL_HOURS = {1: 8, 2: 13, 3: 20, 4: 16, 0: 12}
 _KJ_PER_KCAL = 4.184
+# A NutriTrace API token: "nt_pat_" + 32 random bytes in base64url (43
+# characters). Anything else pasted in the field -- a password the
+# browser filled in, the webhook secret, a token cut short -- is refused
+# with 401 by NutriTrace, and the day then only follows the webhooks.
+TOKEN_RE = re.compile(r"nt_pat_[A-Za-z0-9_-]{43}")
+# Why the last API call was refused ("" once one succeeds), for Settings.
+API_ERROR_SETTING = "nutritrace_api_error"
 
 
 def _to_num(value: Any) -> Optional[float]:
@@ -81,6 +89,57 @@ def effective_url(conn: sqlite3.Connection, user_id: int) -> str:
 
 def api_token(conn: sqlite3.Connection, user_id: int) -> str:
     return (db.get_setting(conn, user_id, "nutritrace_api_token") or "").strip()
+
+
+def check_token(
+    base_url: str, token: str, *, session: Any = None,
+) -> tuple[bool, str]:
+    """Whether NutriTrace accepts ``token``, asked before it is saved.
+
+    Returns:
+        tuple[bool, str]: ``(True, "")`` when accepted or when NutriTrace
+        cannot be reached (nothing tells the token is wrong: it is kept,
+        with a warning), ``(False, why)`` when it is refused.
+    """
+    token = (token or "").strip()
+    if not TOKEN_RE.fullmatch(token):
+        return False, (
+            "Ce n'est pas un jeton NutriTrace : il commence par nt_pat_ et "
+            f"fait 50 caractères (reçu : {len(token)} caractères)."
+        )
+    client = session or requests
+    try:
+        resp = client.get(
+            f"{base_url.rstrip('/')}/api/v1/goals",
+            headers={"Authorization": f"Bearer {token}",
+                     "Accept": "application/json"},
+            timeout=HTTP_TIMEOUT_SEC,
+        )
+    except requests.RequestException as error:
+        return True, f"NutriTrace injoignable pour vérifier le jeton : {error}"
+    if resp.status_code in (401, 403):
+        return False, (
+            "NutriTrace refuse ce jeton (supprimé, expiré ou sans mcp:read). "
+            "Crées-en un nouveau et colle-le en entier."
+        )
+    if resp.status_code == 404:
+        return False, "API NutriTrace désactivée (PUBLIC_API_ENABLED=1 manquant)."
+    return True, ""
+
+
+def _note_api_result(
+    conn: sqlite3.Connection, user_id: int, resp: Any,
+) -> None:
+    """Remember a refused token for Settings; forget it once one works."""
+    status = getattr(resp, "status_code", 200)
+    if status in (401, 403):
+        db.set_setting(conn, user_id, API_ERROR_SETTING,
+                       f"{dt.datetime.now(dt.timezone.utc).isoformat()} "
+                       f"HTTP {status} : jeton refusé par NutriTrace")
+        conn.commit()
+    elif status < 400 and db.get_setting(conn, user_id, API_ERROR_SETTING):
+        db.set_setting(conn, user_id, API_ERROR_SETTING, "")
+        conn.commit()
 
 
 def has_api_access(conn: sqlite3.Connection, user_id: int) -> bool:
@@ -412,6 +471,7 @@ def sync_date(
     r_diary = client.get(
         f"{url}/api/v1/diary/{date}", headers=headers, timeout=HTTP_TIMEOUT_SEC,
     )
+    _note_api_result(conn, user_id, r_diary)
     r_diary.raise_for_status()
     diary_payload = r_diary.json() or {}
 
@@ -778,8 +838,44 @@ if __name__ == "__main__":
     db.set_setting(c, uid, "nutritrace_api_token", "nt_pat_test")
     c.commit()
 
+    # Token check before saving: format first, then NutriTrace's answer.
+    good = "nt_pat_" + "A" * 43
+
+    class _Answer:
+        def __init__(self, status):
+            self.status = status
+
+        def get(self, url, headers=None, timeout=10):
+            assert url.endswith("/api/v1/goals")
+            return _StubResp({}, self.status)
+
+    assert check_token("http://nt", "Motdepasse123!", session=_Answer(200))[0] is False
+    assert "14 caract" in check_token("http://nt", "Motdepasse123!")[1]
+    assert check_token("http://nt", good, session=_Answer(200)) == (True, "")
+    assert check_token("http://nt", good, session=_Answer(401))[0] is False
+    assert check_token("http://nt", good, session=_Answer(404))[0] is False
+
+    class _Down:
+        def get(self, *a, **k):
+            raise requests.ConnectionError("refused")
+
+    ok_down, why_down = check_token("http://nt", good, session=_Down())
+    assert ok_down and "injoignable" in why_down
+    # A refused sync is remembered for Settings, and forgotten once one works.
+    class _Refused:
+        def get(self, url, headers=None, params=None, timeout=10):
+            return _StubResp({"error": "Invalid token"}, 401)
+
+    try:
+        sync_date(c, uid, "2026-12-17", session=_Refused())
+        raise AssertionError("a refused token must fail the sync")
+    except requests.HTTPError:
+        pass
+    assert "401" in db.get_setting(c, uid, API_ERROR_SETTING)
+
     hw_api = handle_webhook(c, uid, "meal.logged", {"date": "2026-12-17"}, session=_StubSession())
     assert hw_api["mode"] == "api_sync" and hw_api["nutrition_rows"] == 2 and hw_api["water_rows"] == 1
+    assert db.get_setting(c, uid, API_ERROR_SETTING) == ""  # works again
     assert c.execute("SELECT SUM(calories) FROM nutrition WHERE user_id = ? AND local_date = '2026-12-17'", (uid,)).fetchone()[0] == 1400.0
 
     fetched = fetch_and_upsert(c, uid, days=2, session=_StubSession())
