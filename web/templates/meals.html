@@ -11,8 +11,13 @@
         Photographie ton assiette ou le menu pour estimer calories et protéines (la photo n'est jamais stockée).
       </p>
     </div>
-    {% if left.get('protein_g') is not none or left.get('calories_kcal') is not none %}
-    <div class="flex flex-wrap gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      {% if nutritrace_on %}
+      <form method="post" action="/repas/nutritrace-sync">
+        <button type="submit" class="btn btn-sm">{{ icon('refresh', 13) }} Sync NutriTrace (2 j)</button>
+      </form>
+      {% endif %}
+      {% if left.get('protein_g') is not none or left.get('calories_kcal') is not none %}
       {% if left.get('calories_kcal') is not none %}
       <span class="sc-badge num" style="background: color-mix(in srgb, var(--orange) 15%, transparent); color: var(--orange);">
         {{ icon('flame', 13) }} Reste {{ left.calories_kcal | round | int }} kcal
@@ -23,8 +28,8 @@
         {{ icon('target', 13) }} Reste {{ left.protein_g | round | int }} g prot.
       </span>
       {% endif %}
+      {% endif %}
     </div>
-    {% endif %}
   </div>
 </section>
 
@@ -34,7 +39,11 @@
     <section class="card p-5">
       <h2 class="card-title mb-2">{{ icon('camera', 16) }} Analyser un repas ou un menu</h2>
       <p class="text-xs mb-3" style="color: var(--muted);">
+        {% if nutritrace_on %}
+        Copie ensuite l'estimation dans NutriTrace (webhook temps réel) : dès que le repas arrive de NutriTrace, il ne compte qu'une fois.
+        {% else %}
         Copie ensuite l'estimation dans l'ajout rapide MyFitnessPal : quand le repas revient de MyFitnessPal, il ne compte qu'une fois.
+        {% endif %}
       </p>
       <form method="post" action="/repas/upload" enctype="multipart/form-data" class="grid gap-3"
             onsubmit="this.querySelector('button[type=submit]').disabled = true; this.querySelector('button[type=submit]').textContent = 'Analyse en cours… (jusqu\'à une minute)';">
@@ -65,7 +74,7 @@
         <p class="card-title">{{ 'Menu' if m.kind == 'menu' else 'Repas (texte)' if m.kind == 'text' else 'Assiette' }}
           <span class="text-xs font-normal num" style="color: var(--muted);">· {{ m.local_date[8:10] }}/{{ m.local_date[5:7] }}{% if a.confidence %} · confiance {{ {'low': 'faible', 'medium': 'moyenne', 'high': 'bonne'}[a.confidence] }}{% endif %}</span>
         </p>
-        {% if m.added == 2 %}<span class="badge" style="--badge: var(--blue);">{{ icon('check', 12) }} retrouvé dans MFP</span>
+        {% if m.added == 2 %}<span class="badge" style="--badge: var(--blue);">{{ icon('check', 12) }} {{ 'retrouvé dans NutriTrace' if nutritrace_on else 'retrouvé dans MFP' }}</span>
         {% elif m.added %}<span class="badge" style="--badge: var(--green);">{{ icon('check', 12) }} dans ta journée</span>{% endif %}
       </div>
       {% if not a.usable %}

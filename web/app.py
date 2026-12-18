@@ -87,7 +87,7 @@ import progress
 import progression_choice
 import training
 import training_load
-from ingest import garmin_api
+from ingest import garmin_api, nutritrace_api
 from ingest.parse_health_connect import EXERCISE_TYPE_LABELS
 from web.icons import SESSION_STYLE, icon, session_badge
 from web.move_art import for_variant as move_art
@@ -328,7 +328,7 @@ templates.env.globals.update(icon=icon, session_badge=session_badge,
 
 # /quick/: one-tap links from phone notifications, signed (quick_links)
 # instead of logged in.
-_PUBLIC_PREFIXES = ("/login", "/static", "/sw.js", "/signup", "/passkey/login", "/quick/")
+_PUBLIC_PREFIXES = ("/login", "/static", "/sw.js", "/signup", "/passkey/login", "/quick/", "/api/webhooks/")
 
 
 @app.get("/sw.js")
@@ -1448,7 +1448,9 @@ def home(request: Request) -> HTMLResponse:
     sync = conn.execute(
         "SELECT "
         "  MAX(CASE WHEN table_name LIKE 'garmin:%' THEN ran_at END) AS garmin, "
-        "  MAX(CASE WHEN table_name NOT LIKE 'garmin:%' THEN ran_at END) AS phone "
+        "  MAX(CASE WHEN table_name LIKE 'nutritrace-%' THEN ran_at END) AS nutritrace, "
+        "  MAX(CASE WHEN table_name NOT LIKE 'garmin:%' "
+        "            AND table_name NOT LIKE 'nutritrace-%' THEN ran_at END) AS phone "
         "FROM ingest_runs WHERE user_id = ?", (user_id,),
     ).fetchone()
     wellness = metrics.daily_wellness(conn, user_id, date)
@@ -1474,9 +1476,13 @@ def home(request: Request) -> HTMLResponse:
     # today's. Shown in the user's own timezone, flagged past 30 h --
     # ingest runs daily, so 30 h means a run was missed.
     tz = metrics.local_tz(conn, user_id)
+    source_pairs = [("Garmin", "garmin")]
+    if nutritrace_api.is_configured(conn, user_id) or sync["nutritrace"]:
+        source_pairs.append(("NutriTrace", "nutritrace"))
+    source_pairs.append(("Téléphone", "phone"))
     sources = [
         {"label": label, **_freshness(sync[column], tz)}
-        for label, column in (("Garmin", "garmin"), ("Téléphone", "phone"))
+        for label, column in source_pairs
     ]
     nutrition = metrics.nutrition_for_date(conn, user_id, date)
     targets = progress.macro_targets(conn, user_id, date)
@@ -3421,6 +3427,18 @@ def settings_page(request: Request) -> HTMLResponse:
         for session_type in training.SESSION_LABEL_FR
     }
     admin = db.is_admin(conn, user_id)
+    username = request.session.get("username") or ""
+    nt_env_url = os.environ.get("NUTRITRACE_URL", "").strip().rstrip("/")
+    nt_url = (settings.get("nutritrace_url") or "").strip().rstrip("/")
+    nt_effective_url = nutritrace_api.effective_url(conn, user_id)
+    nt_secret = (settings.get("nutritrace_webhook_secret") or "").strip()
+    nt_token_set = bool((settings.get("nutritrace_api_token") or "").strip())
+    nt_last_wh = (settings.get("nutritrace_last_webhook") or "").strip()
+    nt_webhook_public = str(request.url_for("nutritrace_webhook", username=username))
+    nt_webhook_docker = (
+        f"http://smart_coach-web:8080/api/webhooks/nutritrace/"
+        f"{urllib.parse.quote(username)}"
+    )
     return templates.TemplateResponse(
         request, "settings.html", {
             "settings": settings, "levels": levels,
@@ -3437,9 +3455,18 @@ def settings_page(request: Request) -> HTMLResponse:
             "active_injuries": life_modes.active_injuries(conn, user_id, today),
             "travel_periods": life_modes.list_travel(conn, user_id, limit=5),
             "doctor_checks": doctor.run_all_checks(skip_network=True) if admin else [],
+            "nt_url": nt_url,
+            "nt_env_url": nt_env_url,
+            "nt_effective_url": nt_effective_url,
+            "nt_secret": nt_secret,
+            "nt_token_set": nt_token_set,
+            "nt_last_wh": nt_last_wh,
+            "nt_configured": nutritrace_api.is_configured(conn, user_id),
+            "nt_webhook_public": nt_webhook_public,
+            "nt_webhook_docker": nt_webhook_docker,
             "saved": request.query_params.get("saved") is not None,
             "note": request.query_params.get("note"),
-            "username": request.session.get("username"),
+            "username": username,
         },
     )
 
@@ -3590,6 +3617,128 @@ async def save_settings(request: Request, background: BackgroundTasks):
             status_code=303,
         )
     return RedirectResponse(url="/settings?saved=1", status_code=303)
+
+
+@app.post("/api/webhooks/nutritrace/{username}")
+async def nutritrace_webhook(username: str, request: Request):
+    """Receive signed HMAC-SHA256 webhooks from NutriTrace for ``username``."""
+    raw_body = await request.body()
+    sig = request.headers.get("x-nutritrace-signature", "")
+    header_event = request.headers.get("x-nutritrace-event", "")
+
+    conn = db.connect()
+    try:
+        user = db.get_user_by_username(conn, username)
+        if not user:
+            return JSONResponse({"ok": False, "error": "unknown_user"}, status_code=404)
+        secret = (db.get_setting(conn, user["id"], "nutritrace_webhook_secret") or "").strip()
+        if not nutritrace_api.verify_webhook_signature(raw_body, sig, secret):
+            return JSONResponse({"ok": False, "error": "invalid_signature"}, status_code=401)
+        try:
+            payload = json.loads(raw_body.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JSONResponse({"ok": False, "error": "invalid_json"}, status_code=400)
+        if not isinstance(payload, dict):
+            payload = {}
+        event = str(payload.get("event") or header_event or "").strip()
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        uid = user["id"]
+    finally:
+        conn.close()
+
+    def _run():
+        worker_conn = db.connect()
+        try:
+            return nutritrace_api.handle_webhook(worker_conn, uid, event, data)
+        finally:
+            worker_conn.close()
+
+    result = await run_in_threadpool(_run)
+    return JSONResponse(result)
+
+
+@app.post("/settings/nutritrace")
+async def settings_nutritrace(request: Request):
+    """Save NutriTrace connection details or regenerate webhook secret."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    action = str(form.get("action") or "save").strip()
+
+    if action == "generate_secret":
+        nutritrace_api.ensure_webhook_secret(conn, user_id, regenerate=True)
+        return RedirectResponse(
+            "/settings?" + urlencode({
+                "saved": 1, "tab": "security",
+                "note": "Nouveau secret webhook NutriTrace généré.",
+            }) + "#nutritrace",
+            status_code=303,
+        )
+
+    url_raw = str(form.get("nutritrace_url") or "").strip()
+    cleaned_url, err = settings_check.clean("nutritrace_url", url_raw)
+    if cleaned_url is None:
+        return RedirectResponse(
+            "/settings?" + urlencode({
+                "saved": 1, "tab": "security",
+                "note": err or "URL NutriTrace invalide.",
+            }) + "#nutritrace",
+            status_code=303,
+        )
+    db.set_setting(conn, user_id, "nutritrace_url", cleaned_url)
+
+    tok_raw = str(form.get("nutritrace_api_token") or "").strip()
+    if form.get("clear_token") == "1":
+        db.set_setting(conn, user_id, "nutritrace_api_token", "")
+    elif tok_raw:
+        db.set_setting(conn, user_id, "nutritrace_api_token", tok_raw)
+
+    if not (db.get_setting(conn, user_id, "nutritrace_webhook_secret") or "").strip():
+        nutritrace_api.ensure_webhook_secret(conn, user_id)
+
+    conn.commit()
+    return RedirectResponse(
+        "/settings?" + urlencode({
+            "saved": 1, "tab": "security",
+            "note": "Configuration NutriTrace enregistrée.",
+        }) + "#nutritrace",
+        status_code=303,
+    )
+
+
+@app.post("/settings/nutritrace/sync")
+async def settings_nutritrace_sync(request: Request):
+    """Test API connection and import the last N days from NutriTrace."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    try:
+        days = max(1, min(60, int(form.get("days") or 7)))
+    except (TypeError, ValueError):
+        days = 7
+
+    def _run():
+        worker_conn = db.connect()
+        try:
+            return nutritrace_api.fetch_and_upsert(worker_conn, user_id, days=days)
+        finally:
+            worker_conn.close()
+
+    try:
+        counts = await run_in_threadpool(_run)
+        note = (
+            f"Synchro NutriTrace ({days} j) OK : {counts['nutrition']} repas, "
+            f"{counts['hydration']} eau, {counts['weight']} pesée(s)."
+        )
+    except Exception as exc:
+        note = f"Échec synchro NutriTrace : {exc}"
+
+    return RedirectResponse(
+        "/settings?" + urlencode({
+            "saved": 1, "tab": "security", "note": note,
+        }) + "#nutritrace",
+        status_code=303,
+    )
 
 
 def _plain_label(text: str) -> str:
@@ -3786,11 +3935,37 @@ def meals_page(request: Request) -> HTMLResponse:
             # None on a day with nothing logged.
             "week_intake": _week_intake(conn, user_id, date),
             "fixes": nutrition_fixes.active(conn, user_id),
+            "nutritrace_on": nutritrace_api.is_configured(conn, user_id),
             "yesterday": (dt.date.fromisoformat(date)
                           - dt.timedelta(days=1)).isoformat(),
             "today": date, "note": request.query_params.get("note"),
         },
     )
+
+
+@app.post("/repas/nutritrace-sync")
+async def repas_nutritrace_sync(request: Request):
+    """Quick 2-day catch-up pull from NutriTrace from the Meals page."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+
+    def _run():
+        worker_conn = db.connect()
+        try:
+            return nutritrace_api.fetch_and_upsert(worker_conn, user_id, days=2)
+        finally:
+            worker_conn.close()
+
+    try:
+        counts = await run_in_threadpool(_run)
+        note = (
+            f"Synchro NutriTrace OK : {counts['nutrition']} repas, "
+            f"{counts['hydration']} eau."
+        )
+    except Exception as exc:
+        note = f"Échec synchro NutriTrace : {exc}"
+
+    return RedirectResponse("/repas?" + urlencode({"note": note}), status_code=303)
 
 
 @app.post("/repas/correction")
