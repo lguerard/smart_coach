@@ -9,6 +9,7 @@ so both call these functions instead of carrying two copies.
 """
 
 import datetime as dt
+import json
 import sqlite3
 from typing import Optional
 
@@ -60,10 +61,9 @@ def set_today_level(
     Returns:
         dict | None: ``session_type``, ``previous`` and ``level``, plus
         ``note`` (calendar problem) or None; None when today has no
-        editable level (see ``editable_level``).
+        editable level (see ``editable_level``). ``watch`` says what
+        happened on the watch (``push_today``).
     """
-    import gcal
-
     entry = editable_level(conn, user_id, date)
     if entry is None:
         return None
@@ -77,28 +77,232 @@ def set_today_level(
     )
     conn.commit()
 
-    values = training.user_session_values(
-        conn, user_id, session_type, level, date,
+    pushed = push_today(conn, user_id, username, date)
+    return {"session_type": session_type, "previous": entry["level"],
+            "level": level, "note": pushed["calendar"],
+            "watch": pushed["watch"]}
+
+
+# --- The day as it stands now, sent to the watch and the calendar ---
+#
+# The morning run decides the day and sends it. What changes it later --
+# tonight's level edited, "faire quand meme", an adaptation approved on
+# the Home page (illness, a day of meetings, a sore joint, an injury, a
+# trip) -- goes through ``push_today``, so the watch and the calendar
+# always carry the session the page shows, never the morning's copy.
+
+ADAPT_ILLNESS, ADAPT_COGNITIVE = "illness", "cognitive"
+
+
+def target(
+    conn: sqlite3.Connection, user_id: int, date: str,
+) -> Optional[dict]:
+    """What the day's watch workout and calendar event should be now.
+
+    "Faire quand meme" first, then the day's coach_log row as it stands
+    (adaptations approved during the day included), rebuilt with the
+    current programme: injuries, sore joints and travel equipment as
+    they are now (``training.user_session_values``).
+
+    Returns:
+        dict | None: ``kind`` (a session type, ``recovery`` or None for
+        no workout), ``level``, ``values``, ``tier``, ``description``
+        (None on an ordinary off-system day), ``title`` and
+        ``template``; None when the morning run has not logged the day.
+    """
+    template = missed_sessions.day_template(conn, user_id, date)
+    anyway = anyway_for(conn, user_id, date)
+    if anyway:
+        session_type, level = anyway["session_type"], anyway["level"]
+        values = training.user_session_values(
+            conn, user_id, session_type, level, date)
+        entry = coach_entry(conn, user_id, date)
+        return {
+            "kind": session_type, "level": level, "values": values,
+            "tier": training.TIER_TRAIN, "template": template,
+            "title": template.get("title"),
+            "description": training.format_description_fr(
+                session_type, level, values, entry["status"] if entry else None),
+        }
+    entry = coach_entry(conn, user_id, date)
+    if entry is None:
+        return None
+    plan = training.plan_from_log(conn, user_id, date, template, entry)
+    tier = plan["tier"]
+    kind = (
+        None if plan["session_type"] is None or tier == training.TIER_REST
+        else "recovery" if tier == training.TIER_RECOVERY
+        else plan["session_type"]
     )
-    description = training.format_description_fr(
-        session_type, level, values, entry["status"],
-    )
-    note = None
-    calendar_name = db.get_setting(conn, user_id, "calendar_name")
-    day = dt.date.fromisoformat(date)
-    if not calendar_name:
-        note = "Calendrier non configure (reglez calendar_name)."
+    return {
+        "kind": kind, "level": plan["level"] or 0, "values": plan["values"],
+        "tier": tier, "template": template, "description": plan["description"],
+        "title": (training.tier_event_title(
+            tier, template.get("title", ""), plan["values"])
+            or template.get("title")),
+    }
+
+
+def watch_signature_matches(
+    conn: sqlite3.Connection, user_id: int, date: str,
+    wanted: Optional[dict] = None,
+) -> Optional[bool]:
+    """Whether the watch already has the day as ``target`` describes it.
+
+    Returns:
+        bool | None: None when nothing tells (no morning run, or no
+        workout ever sent for the day while one is wanted -- the person
+        may not use a watch), else whether what was last sent matches.
+    """
+    import watch_sync
+    from ingest import garmin_api
+
+    wanted = wanted if wanted is not None else target(conn, user_id, date)
+    if wanted is None:
+        return None
+    sent = conn.execute(
+        "SELECT signature FROM garmin_planned_workouts WHERE user_id = ? "
+        "AND local_date = ?", (user_id, date),
+    ).fetchone()
+    if sent is not None and sent["signature"] == watch_sync.USER_DELETED:
+        return None  # deleted in Garmin Connect on purpose: never re-sent
+    if wanted["kind"] is None:
+        return sent is None
+    if sent is None:
+        return None
+    return sent["signature"] == garmin_api.workout_signature(
+        wanted["kind"], wanted["values"] or {})
+
+
+def push_today(
+    conn: sqlite3.Connection, user_id: int, username: str, date: str,
+) -> dict:
+    """Send the day as it stands (``target``) to the watch and the calendar.
+
+    Each side fails on its own and comes back as a note: a Garmin outage
+    still updates the calendar, a missing calendar still updates the
+    watch. Nothing is sent to Garmin for an account with no Garmin login.
+
+    Returns:
+        dict: ``watch`` (``sync_planned_workout``'s outcome, ``no_garmin``,
+        ``no_log`` or an error note) and ``calendar`` (None when updated,
+        else why not).
+    """
+    import gcal
+    from ingest import garmin_api
+
+    wanted = target(conn, user_id, date)
+    if wanted is None:
+        return {"watch": "no_log", "calendar": None}
+    if not garmin_api.has_tokens(username):
+        watch = "no_garmin"
     else:
         try:
+            client = garmin_api.get_client(username)
+            watch = garmin_api.sync_planned_workout(
+                conn, user_id, client, date, wanted["kind"], wanted["level"],
+                wanted["values"],
+            )
+        except Exception as error:  # noqa: BLE001 -- shown, never a 500
+            watch = f"Montre non mise a jour : {error}"
+    calendar = None
+    calendar_name = db.get_setting(conn, user_id, "calendar_name")
+    if not calendar_name:
+        calendar = "Calendrier non configure (reglez calendar_name)."
+    elif wanted["description"]:
+        try:
             gcal.push_description(
-                username, calendar_name, day,
-                missed_sessions.day_template(conn, user_id, date),
-                description, duration_min=values.get("duration_min"),
+                username, calendar_name, dt.date.fromisoformat(date),
+                wanted["template"], wanted["description"],
+                duration_min=(wanted["values"] or {}).get("duration_min"),
+                title=wanted["title"],
             )
         except Exception as error:  # noqa: BLE001 -- shown, never lost
-            note = f"Calendrier non mis a jour: {error}"
-    return {"session_type": session_type, "previous": entry["level"],
-            "level": level, "note": note}
+            calendar = f"Calendrier non mis a jour: {error}"
+    return {"watch": watch, "calendar": calendar}
+
+
+def push_summary(pushed: dict) -> str:
+    """One French sentence on what ``push_today`` did, for the page."""
+    watch = pushed.get("watch")
+    parts = []
+    if watch in ("created", "updated"):
+        parts.append("Montre à jour : synchronise-la.")
+    elif watch == "removed":
+        parts.append("Séance retirée de la montre.")
+    elif watch in ("unchanged", "none"):
+        parts.append("La montre avait déjà la bonne séance.")
+    elif watch == "user_deleted":
+        parts.append("Séance supprimée par toi dans Garmin Connect : pas renvoyée.")
+    elif watch and watch not in ("no_garmin", "no_log"):
+        parts.append(watch)
+    if pushed.get("calendar") and "non configure" not in pushed["calendar"]:
+        parts.append(pushed["calendar"])
+    elif not pushed.get("calendar"):
+        parts.append("Agenda à jour.")
+    return " ".join(parts)
+
+
+def adapt_today(
+    conn: sqlite3.Connection, user_id: int, date: str, kind: str,
+    reason: str,
+) -> bool:
+    """Apply an adaptation approved during the day to its coach_log row.
+
+    ``illness``: no session (rest). ``cognitive``: the session becomes
+    the active recovery walk (Zone 2, ~35 min) -- only on a training
+    day, a rest day stays a rest. The morning's tier is kept in
+    ``adapted_from`` so ``restore_today`` can put it back; levels and
+    streaks are not touched (the morning decision is not re-made).
+
+    Returns:
+        bool: Whether the day changed.
+    """
+    entry = coach_entry(conn, user_id, date)
+    if entry is None:
+        return False
+    tier = entry["tier"] or training.TIER_TRAIN
+    if kind == ADAPT_ILLNESS:
+        if tier == training.TIER_REST:
+            return False
+        new = (training.TIER_REST, reason, None)
+    elif kind == ADAPT_COGNITIVE:
+        if tier != training.TIER_TRAIN or not entry["session_type"]:
+            return False
+        new = (training.TIER_RECOVERY, reason, training.RECOVERY_ACTIVE)
+    else:
+        raise ValueError(f"unknown adaptation: {kind}")
+    original = entry["adapted_from"] or json.dumps({
+        "tier": entry["tier"], "tier_reason": entry["tier_reason"],
+        "recovery_kind": entry["recovery_kind"],
+    })
+    conn.execute(
+        "UPDATE coach_log SET tier = ?, tier_reason = ?, recovery_kind = ?, "
+        "adapted_from = ? WHERE id = ? AND user_id = ?",
+        (*new, original, entry["id"], user_id),
+    )
+    conn.commit()
+    return True
+
+
+def restore_today(conn: sqlite3.Connection, user_id: int, date: str) -> bool:
+    """Undo ``adapt_today``: the morning's decision back on the row.
+
+    Returns:
+        bool: Whether there was an adaptation to undo.
+    """
+    entry = coach_entry(conn, user_id, date)
+    if entry is None or not entry["adapted_from"]:
+        return False
+    original = json.loads(entry["adapted_from"])
+    conn.execute(
+        "UPDATE coach_log SET tier = ?, tier_reason = ?, recovery_kind = ?, "
+        "adapted_from = NULL WHERE id = ? AND user_id = ?",
+        (original.get("tier"), original.get("tier_reason"),
+         original.get("recovery_kind"), entry["id"], user_id),
+    )
+    conn.commit()
+    return True
 
 
 def anyway_offer(
@@ -154,7 +358,7 @@ def send_anyway(
     conn: sqlite3.Connection, user_id: int, date: str,
 ) -> Optional[dict]:
     """Keep the planned session for the day despite the coach's call;
-    the watch push (``garmin_api.refresh_today``) then sends it.
+    ``push_today`` then sends it to the watch and the calendar.
 
     Returns:
         dict | None: The ``anyway_offer`` taken, or None when there is
@@ -304,4 +508,55 @@ if __name__ == "__main__":
     assert lighter["coach_level"] == 5, lighter
     set_today_level(conn, uid, "a", today, 7)
     assert anyway_offer(conn, uid, today) is None and send_anyway(conn, uid, today) is None
+
+    # Intra-day adaptations: the row changes, the morning's call is kept
+    # for the undo, and the push sends what the row now says.
+    from ingest import garmin_api
+
+    sent = []
+    garmin_api.has_tokens = lambda username: True
+    garmin_api.get_client = lambda username: object()
+    garmin_api.sync_planned_workout = (
+        lambda c, u, cl, d, kind, level, values: sent.append(kind) or "updated")
+    pushed.clear()
+    assert target(conn, uid, today)["kind"] == "lower_body"
+    assert adapt_today(conn, uid, today, ADAPT_ILLNESS, "malade")
+    assert coach_entry(conn, uid, today)["tier"] == "rest"
+    assert target(conn, uid, today)["kind"] is None
+    assert not adapt_today(conn, uid, today, ADAPT_ILLNESS, "encore")  # already rest
+    out = push_today(conn, uid, "a", today)
+    assert out == {"watch": "updated", "calendar": None}, out
+    assert sent == [None] and len(pushed) == 1  # workout removed, event rewritten
+    assert "synchronise" in push_summary(out) and "Agenda" in push_summary(out)
+    assert restore_today(conn, uid, today)
+    entry = coach_entry(conn, uid, today)
+    assert entry["tier"] == "train" and entry["adapted_from"] is None
+    assert not restore_today(conn, uid, today)
+    assert adapt_today(conn, uid, today, ADAPT_COGNITIVE, "7 h de reunions")
+    assert target(conn, uid, today)["kind"] == "recovery"
+    assert restore_today(conn, uid, today)
+    # A rest day stays a rest under the meetings swap.
+    assert not adapt_today(conn, other, today, ADAPT_COGNITIVE, "x")
+    # The watch check: nothing sent yet tells nothing; a stale signature
+    # is a mismatch; the right one matches.
+    assert watch_signature_matches(conn, uid, today) is None
+    conn.execute(
+        "INSERT INTO garmin_planned_workouts (user_id, local_date, workout_id, "
+        "signature, kind) VALUES (?, ?, '1', 'stale', 'lower_body')", (uid, today))
+    assert watch_signature_matches(conn, uid, today) is False
+    wanted = target(conn, uid, today)
+    conn.execute(
+        "UPDATE garmin_planned_workouts SET signature = ? WHERE user_id = ?",
+        (garmin_api.workout_signature(wanted["kind"], wanted["values"]), uid))
+    assert watch_signature_matches(conn, uid, today) is True
+    import watch_sync
+
+    conn.execute("UPDATE garmin_planned_workouts SET signature = ?",
+                 (watch_sync.USER_DELETED,))
+    assert watch_signature_matches(conn, uid, today) is None
+    # No Garmin login: the calendar is still updated.
+    garmin_api.has_tokens = lambda username: False
+    assert push_today(conn, uid, "a", today)["watch"] == "no_garmin"
+    assert push_today(conn, uid, "a", "2026-10-25") == {"watch": "no_log",
+                                                         "calendar": None}
     print("day_actions.py: all checks passed")

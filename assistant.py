@@ -1718,6 +1718,7 @@ def write_regler_niveau(conn, ctx, args, undo=False):
                         "the morning run has not run yet)")
     return ({"ok": True, "seance": done["session_type"],
              "niveau": done["level"], "avant": done["previous"],
+             "montre": done["watch"],
              **({"agenda": done["note"]} if done["note"] else {})},
             {"tool": "regler_niveau", "args": {"niveau": done["previous"]}}
             if done["previous"] is not None and done["previous"] != done["level"]
@@ -1979,13 +1980,10 @@ def write_seance_du_jour(conn, ctx, args, undo=False):
         else:
             day_actions.cancel_anyway(conn, uid, today)
             data = {"ok": True, "retour": "choix du coach"}
-        try:
-            from ingest import garmin_api
-
-            data["montre"] = garmin_api.refresh_today(
-                conn, uid, garmin_api.get_client(ctx["username"]), today)
-        except Exception as error:  # noqa: BLE001 -- told, never lost
-            data["montre"] = f"envoi impossible : {error}"[:200]
+        pushed = day_actions.push_today(conn, uid, ctx["username"], today)
+        data["montre"] = str(pushed["watch"])[:200]
+        if pushed["calendar"]:
+            data["agenda"] = pushed["calendar"][:200]
         return data, {"tool": "seance_du_jour", "args": {
             "action": "revenir" if action == "envoyer" else "envoyer"}}
     if action in ("plus_lourd", "plus_long"):

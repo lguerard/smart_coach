@@ -167,6 +167,14 @@ def exercise_names_used() -> list[tuple[str, str]]:
     return sorted(pairs)
 
 
+def has_tokens(username: str) -> bool:
+    """Whether this account has ever logged in to Garmin (token files
+    saved): without them nothing can be sent, and asking would only
+    fail -- an account that does not use a watch is not an error."""
+    folder = TOKEN_ROOT / username
+    return folder.is_dir() and any(folder.iterdir())
+
+
 def get_client(username: str) -> Garmin:
     """Return a logged-in Garmin client for one account.
 
@@ -1724,33 +1732,15 @@ def refresh_today(
         morning run has not logged today yet (nothing is changed).
     """
     import day_actions
-    import training
 
-    # "Faire quand meme": the planned session, whatever the coach said.
-    anyway = day_actions.anyway_for(conn, user_id, today)
-    if anyway:
-        return sync_planned_workout(
-            conn, user_id, client, today, anyway["session_type"],
-            anyway["level"], training.user_session_values(
-                conn, user_id, anyway["session_type"], anyway["level"], today),
-        )
-    entry = conn.execute(
-        "SELECT * FROM coach_log WHERE user_id = ? AND local_date = ? "
-        "ORDER BY id DESC LIMIT 1", (user_id, today),
-    ).fetchone()
-    if entry is None:
+    # One definition of "the day as it stands" (anyway, adaptations,
+    # injuries, sore joints, travel) for the watch and the calendar.
+    wanted = day_actions.target(conn, user_id, today)
+    if wanted is None:
         return "no_log"
-    import missed_sessions
-
-    template = missed_sessions.day_template(conn, user_id, today)
-    plan = training.plan_from_log(conn, user_id, today, template, entry)
-    kind = (
-        None if plan["session_type"] is None or plan["tier"] == training.TIER_REST
-        else "recovery" if plan["tier"] == training.TIER_RECOVERY
-        else plan["session_type"]
-    )
     return sync_planned_workout(
-        conn, user_id, client, today, kind, plan["level"] or 0, plan["values"],
+        conn, user_id, client, today, wanted["kind"], wanted["level"],
+        wanted["values"],
     )
 
 

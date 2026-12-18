@@ -149,6 +149,46 @@ def today_status(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
     }
 
 
+# "Garder le plan initial" on a joint (coach_brain.apply_override) sets
+# one of these for the day: that joint's muscles are then left alone.
+OVERRIDE_JOINTS: dict[str, tuple[str, ...]] = {
+    "joint_knee": ("knee_l", "knee_r"),
+    "joint_shoulder": ("shoulder_r", "shoulder_l"),
+    "joint_back": ("lower_back",),
+    "joint_hip": ("hip_r",),
+}
+
+
+def session_protected_muscles(
+    conn: sqlite3.Connection, user_id: int, date: str,
+) -> set[str]:
+    """Muscles tonight's session must spare because of a sore joint.
+
+    The joints at 2/3 or worse (``today_status``), minus the ones the
+    person chose to train anyway for that day. ``training.
+    user_session_values`` swaps the moves that load them, as it does
+    for a declared injury, so the substitution the Home page announces
+    is the session the watch and the calendar actually get.
+    """
+    status = today_status(conn, user_id, date)
+    row = conn.execute(
+        "SELECT overrides_json FROM day_signals WHERE user_id = ? AND "
+        "local_date = ?", (user_id, date),
+    ).fetchone()
+    try:
+        overrides = json.loads(row["overrides_json"] or "{}") if row else {}
+    except (TypeError, ValueError):
+        overrides = {}
+    kept = {
+        joint for key, joints in OVERRIDE_JOINTS.items()
+        if overrides.get(key) for joint in joints
+    }
+    return {
+        info["muscle"] for key, info in status["joints"].items()
+        if info["severity"] >= 2 and key not in kept
+    }
+
+
 def build_prehab_routine(status: dict, desk_hours: int = 8) -> list[dict]:
     """Synthesize a crisp ~4-minute prehab routine tailored to signals."""
     joints = status.get("joints") or {}

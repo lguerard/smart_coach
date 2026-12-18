@@ -822,6 +822,29 @@ verdict — body battery and stress are all it will have. Allow ~15-30
 minutes after waking for the watch to sync. An unparseable value falls
 back to the default rather than writing a crontab cron would reject.
 
+### Changes during the day
+
+After `COACH_TIME`, the home page keeps recomputing the day. When
+something changes what tonight's session should be, it shows an
+"Adaptation" card; **Approuver** applies it and sends the day as it now
+stands to the watch (Garmin workout replaced or removed) and to the
+calendar event (description and title; the start time stays). Nothing
+reaches the watch or the calendar without that tap.
+
+| Trigger | What "Approuver" does |
+|---|---|
+| Illness shield (self-reported or detected) | session removed: rest day |
+| ≥ 6 h of meetings, or the "cognitive" mode | session replaced by the Zone 2 walk (~35 min) |
+| Shield lifted after approving one of the above | the morning's session is put back |
+| Sore joint (≥ 2/3), new injury, bodyweight-only trip | same session, rebuilt without the protected muscles |
+
+"Annuler / garder le plan" undoes the adaptation for the day and resends
+the morning's session. Levels and streaks are not touched: the morning
+decision is not re-made. Editing today's level and "faire quand même"
+also update both the watch and the calendar. An account with no Garmin
+login only gets the calendar update; a workout you deleted yourself in
+Garmin Connect is never sent again.
+
 ## Assistant chat
 
 Every page has a floating button that opens a chat with the coach
