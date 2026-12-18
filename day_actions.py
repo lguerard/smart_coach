@@ -243,6 +243,50 @@ def push_summary(pushed: dict) -> str:
     return " ".join(parts)
 
 
+def original_tier(entry: sqlite3.Row) -> str:
+    """Morning's tier before any intra-day adaptation (or current tier)."""
+    if entry["adapted_from"]:
+        try:
+            original = json.loads(entry["adapted_from"])
+            return original.get("tier") or training.TIER_TRAIN
+        except (TypeError, ValueError):
+            pass
+    return entry["tier"] or training.TIER_TRAIN
+
+
+def calendar_needs_refresh(
+    conn: sqlite3.Connection,
+    user_id: int,
+    date: str,
+    wanted: Optional[dict] = None,
+    approved_sync_key: str = "",
+) -> bool:
+    """Whether a calendar-only day differs from what was pushed to the agenda."""
+    if not (db.get_setting(conn, user_id, "calendar_name") or "").strip():
+        return False
+    wanted = wanted if wanted is not None else target(conn, user_id, date)
+    if wanted is None or wanted["kind"] is None or not wanted["values"]:
+        return False
+    entry = coach_entry(conn, user_id, date)
+    if entry is None or not entry["values_json"]:
+        return False
+    import session_history
+    from ingest import garmin_api
+
+    sig_tag = "refresh:" + garmin_api.workout_signature(
+        wanted["kind"], wanted["values"],
+    )[:12]
+    if approved_sync_key == sig_tag:
+        return False
+    if approved_sync_key.startswith("refresh:"):
+        return True
+    try:
+        morning_snapshot = json.loads(entry["values_json"])
+    except (TypeError, ValueError):
+        return False
+    return session_history.snapshot(wanted["values"]) != morning_snapshot
+
+
 def adapt_today(
     conn: sqlite3.Connection, user_id: int, date: str, kind: str,
     reason: str,
@@ -250,10 +294,11 @@ def adapt_today(
     """Apply an adaptation approved during the day to its coach_log row.
 
     ``illness``: no session (rest). ``cognitive``: the session becomes
-    the active recovery walk (Zone 2, ~35 min) -- only on a training
-    day, a rest day stays a rest. The morning's tier is kept in
-    ``adapted_from`` so ``restore_today`` can put it back; levels and
-    streaks are not touched (the morning decision is not re-made).
+    the active recovery walk (Zone 2, ~35 min) -- only on a day whose
+    morning plan was a training session (including after ``illness``), a
+    rest day stays a rest. The morning's tier is kept in ``adapted_from``
+    so ``restore_today`` can put it back; levels and streaks are not
+    touched (the morning decision is not re-made).
 
     Returns:
         bool: Whether the day changed.
@@ -267,7 +312,12 @@ def adapt_today(
             return False
         new = (training.TIER_REST, reason, None)
     elif kind == ADAPT_COGNITIVE:
-        if tier != training.TIER_TRAIN or not entry["session_type"]:
+        if (
+            not entry["session_type"]
+            or tier == training.TIER_RECOVERY
+            or (tier != training.TIER_TRAIN
+                and original_tier(entry) != training.TIER_TRAIN)
+        ):
             return False
         new = (training.TIER_RECOVERY, reason, training.RECOVERY_ACTIVE)
     else:
@@ -554,6 +604,43 @@ if __name__ == "__main__":
     conn.execute("UPDATE garmin_planned_workouts SET signature = ?",
                  (watch_sync.USER_DELETED,))
     assert watch_signature_matches(conn, uid, today) is None
+    # Transitioning from illness rest to cognitive recovery preserves the
+    # morning's train tier in adapted_from, while a morning rest day stays rest.
+    assert adapt_today(conn, uid, today, ADAPT_ILLNESS, "malade")
+    assert adapt_today(conn, uid, today, ADAPT_COGNITIVE, "reunions")
+    cog_row = coach_entry(conn, uid, today)
+    assert cog_row["tier"] == "recovery" and original_tier(cog_row) == "train"
+    assert restore_today(conn, uid, today)
+    assert coach_entry(conn, uid, today)["tier"] == "train"
+    assert adapt_today(conn, other, today, ADAPT_COGNITIVE, "x") is False
+
+    # Calendar-only refresh detection when no watch workout is tracked.
+    import joint_prehab
+    import session_history
+
+    conn.execute("DELETE FROM garmin_planned_workouts WHERE user_id = ?", (uid,))
+    conn.execute(
+        "UPDATE coach_log SET session_type = 'upper_body' WHERE user_id = ? "
+        "AND local_date = ?", (uid, today),
+    )
+    morning_vals = target(conn, uid, today)["values"]
+    conn.execute(
+        "UPDATE coach_log SET values_json = ? WHERE user_id = ? AND local_date = ?",
+        (json.dumps(session_history.snapshot(morning_vals)), uid, today),
+    )
+    conn.commit()
+    assert not calendar_needs_refresh(conn, other, today)  # no calendar_name
+    assert not calendar_needs_refresh(conn, uid, today)
+    joint_prehab.set_joint(conn, uid, today, "shoulder_r", 2)
+    assert calendar_needs_refresh(conn, uid, today)
+    swapped = target(conn, uid, today)
+    tag = "refresh:" + garmin_api.workout_signature(
+        swapped["kind"], swapped["values"],
+    )[:12]
+    assert not calendar_needs_refresh(conn, uid, today, approved_sync_key=tag)
+    joint_prehab.set_joint(conn, uid, today, "shoulder_r", 0)
+    assert calendar_needs_refresh(conn, uid, today, approved_sync_key=tag)
+
     # No Garmin login: the calendar is still updated.
     garmin_api.has_tokens = lambda username: False
     assert push_today(conn, uid, "a", today)["watch"] == "no_garmin"

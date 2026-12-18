@@ -162,14 +162,14 @@ def recent_adaptations(
 
 
 def _push(conn: sqlite3.Connection, user_id: int, date: str,
-          username: Optional[str]) -> str:
+          username: Optional[str]) -> tuple[str, Optional[dict]]:
     """Send the day as it now stands to the watch and the calendar."""
     if not username:
-        return ""
+        return "", None
     import day_actions
 
-    return day_actions.push_summary(
-        day_actions.push_today(conn, user_id, username, date))
+    pushed = day_actions.push_today(conn, user_id, username, date)
+    return day_actions.push_summary(pushed), pushed
 
 
 def apply_override(
@@ -196,7 +196,7 @@ def apply_override(
     update_day_signals(conn, user_id, date, overrides=overrides, approved_sync_key="")
     if kind in ("illness", "cognitive"):
         day_actions.restore_today(conn, user_id, date)
-    pushed = _push(conn, user_id, date, username)
+    pushed, _ = _push(conn, user_id, date, username)
     record_adaptation(
         conn, user_id, date,
         f"Plan maintenu ({kind or 'manuel'})",
@@ -230,6 +230,7 @@ def approve_sync(
     sig = get_day_signals(conn, user_id, date)
     key = (sync_key or "").strip().lower()
     undo_kind = None
+    stored_key = key
     if key == "illness":
         day_actions.adapt_today(
             conn, user_id, date, day_actions.ADAPT_ILLNESS,
@@ -242,8 +243,20 @@ def approve_sync(
         undo_kind = "cognitive"
     elif key == "restore":
         day_actions.restore_today(conn, user_id, date)
-    res = update_day_signals(conn, user_id, date, approved_sync_key=key)
-    pushed = _push(conn, user_id, date, username)
+    pushed, push_res = _push(conn, user_id, date, username)
+    if key == "refresh":
+        from ingest import garmin_api
+
+        cal_err = (push_res or {}).get("calendar") or ""
+        if cal_err and "non configure" not in cal_err:
+            stored_key = ""
+        else:
+            wanted = day_actions.target(conn, user_id, date)
+            if wanted and wanted["kind"] is not None:
+                stored_key = "refresh:" + garmin_api.workout_signature(
+                    wanted["kind"], wanted["values"] or {},
+                )[:12]
+    res = update_day_signals(conn, user_id, date, approved_sync_key=stored_key)
     record_adaptation(
         conn, user_id, date, "Synchronisation approuvée",
         f"Plan aligné ({key})" + (f" · {pushed}" if pushed else ""),
@@ -525,6 +538,7 @@ def compute(
         import day_actions
 
         tier_now = log_entry["tier"] or training.TIER_TRAIN
+        orig_tier = day_actions.original_tier(log_entry)
         adapted = bool(log_entry["adapted_from"])
         anyway = day_actions.anyway_for(conn, user_id, date) is not None
         if anyway:
@@ -537,8 +551,10 @@ def compute(
                 "reason": "Bouclier Maladie / détresse détectée",
                 "undo_kind": "illness",
             }
-        elif (cog_swap and tier_now == training.TIER_TRAIN
-              and log_entry["session_type"]):
+        elif (cog_swap and log_entry["session_type"]
+              and tier_now != training.TIER_RECOVERY
+              and (tier_now == training.TIER_TRAIN
+                   or orig_tier == training.TIER_TRAIN)):
             pending_sync = {
                 "key": "cognitive",
                 "before": base_title,
@@ -554,29 +570,42 @@ def compute(
                 "reason": "Le bouclier n'est plus actif",
                 "undo_kind": None,
             }
-        elif day_actions.watch_signature_matches(conn, user_id, date) is False:
-            ukind = (
-                "joint_knee" if knee_swap else
-                "joint_shoulder" if sh_swap else
-                "joint_back" if back_swap else
-                "joint_hip" if hip_swap else None
+        else:
+            watch_match = day_actions.watch_signature_matches(conn, user_id, date)
+            need_cal_refresh = (
+                watch_match is None
+                and day_actions.calendar_needs_refresh(
+                    conn, user_id, date,
+                    approved_sync_key=sig["approved_sync_key"],
+                )
             )
-            reason = (
-                f"{', '.join(joint_swap_tags)} — substitution protectrice auto"
-                if joint_swap_tags else
-                "Zones ménagées : " + ", ".join(x["label"] for x in injuries)
-                if injuries else
-                f"Voyage ({travel['label']}) : sans matériel"
-                if travel and travel.get("bodyweight_only") else
-                "Programme modifié depuis ce matin"
-            )
-            pending_sync = {
-                "key": "refresh",
-                "before": "Séance actuellement sur la montre",
-                "after": mission_title,
-                "reason": reason,
-                "undo_kind": ukind,
-            }
+            if watch_match is False or need_cal_refresh:
+                ukind = (
+                    "joint_knee" if knee_swap else
+                    "joint_shoulder" if sh_swap else
+                    "joint_back" if back_swap else
+                    "joint_hip" if hip_swap else None
+                )
+                reason = (
+                    f"{', '.join(joint_swap_tags)} — substitution protectrice auto"
+                    if joint_swap_tags else
+                    "Zones ménagées : " + ", ".join(x["label"] for x in injuries)
+                    if injuries else
+                    f"Voyage ({travel['label']}) : sans matériel"
+                    if travel and travel.get("bodyweight_only") else
+                    "Programme modifié depuis ce matin"
+                )
+                pending_sync = {
+                    "key": "refresh",
+                    "before": (
+                        "Séance actuellement sur l'agenda"
+                        if watch_match is None
+                        else "Séance actuellement sur la montre"
+                    ),
+                    "after": mission_title,
+                    "reason": reason,
+                    "undo_kind": ukind,
+                }
 
     # 7. Time-of-Day Contextual Next Best Action
     if illness_swap:
@@ -833,6 +862,14 @@ if __name__ == "__main__":
     assert sent == [None]
     assert day_actions.coach_entry(c, uid, day)["tier"] == "rest"
     assert compute(c, uid, day, now_hour=17)["sport"]["pending_sync"] is None
+    # Lifting illness while meetings >= 6h offers the cognitive walk directly.
+    update_day_signals(c, uid, day, storm_mode="normal")
+    b_cog2 = compute(c, uid, day, now_hour=17)
+    assert b_cog2["sport"]["pending_sync"]["key"] == "cognitive", b_cog2["sport"]["pending_sync"]
+    sent.clear()
+    approve_sync(c, uid, day, "cognitive", username="laurent")
+    assert sent == ["recovery"]
+    assert day_actions.coach_entry(c, uid, day)["tier"] == "recovery"
     update_day_signals(c, uid, day, storm_mode="normal", meeting_hours=0)
     b_end = compute(c, uid, day, now_hour=17)
     assert b_end["sport"]["pending_sync"]["key"] == "restore", b_end["sport"]["pending_sync"]
@@ -840,5 +877,39 @@ if __name__ == "__main__":
     approve_sync(c, uid, day, "restore", username="laurent")
     assert sent == ["lower_body"]
     assert day_actions.coach_entry(c, uid, day)["adapted_from"] is None
+
+    # Calendar-only account (no Garmin workout sent): sore joint triggers refresh,
+    # approval updates the agenda, clearing the joint offers refresh back.
+    import gcal
+    import session_history
+
+    cal_uid = db.create_user(c, "calonly", "pw-123456", approved=True)
+    db.set_setting(c, cal_uid, "calendar_name", "Sport")
+    cal_morning_vals = training.user_session_values(c, cal_uid, "upper_body", 4, day)
+    c.execute(
+        "INSERT INTO coach_log (user_id, created_at, local_date, status, "
+        "session_type, level, message, tier, values_json) VALUES (?, 'x', ?, "
+        "'green', 'upper_body', 4, 'm', 'train', ?)",
+        (cal_uid, day, json.dumps(session_history.snapshot(cal_morning_vals))),
+    )
+    c.commit()
+    cal_pushed = []
+    gcal.push_description = lambda *a, **k: cal_pushed.append(k)
+    garmin_api.has_tokens = lambda username: username != "calonly"
+
+    assert compute(c, cal_uid, day, now_hour=17)["sport"]["pending_sync"] is None
+    joint_prehab.set_joint(c, cal_uid, day, "shoulder_r", 2)
+    b_cal = compute(c, cal_uid, day, now_hour=17)
+    assert b_cal["sport"]["pending_sync"]["key"] == "refresh"
+    assert "agenda" in b_cal["sport"]["pending_sync"]["before"]
+    approve_sync(c, cal_uid, day, "refresh", username="calonly")
+    assert len(cal_pushed) == 1
+    assert compute(c, cal_uid, day, now_hour=17)["sport"]["pending_sync"] is None
+    joint_prehab.set_joint(c, cal_uid, day, "shoulder_r", 0)
+    b_cal2 = compute(c, cal_uid, day, now_hour=17)
+    assert b_cal2["sport"]["pending_sync"]["key"] == "refresh"
+    approve_sync(c, cal_uid, day, "refresh", username="calonly")
+    assert len(cal_pushed) == 2
+    assert compute(c, cal_uid, day, now_hour=17)["sport"]["pending_sync"] is None
 
     print("coach_brain.py: all checks passed")
