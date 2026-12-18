@@ -165,6 +165,7 @@
     const lastLoads = {{ last_loads | tojson }};
     const defaultKg = {{ default_weight_kg | tojson }};
     const sessionType = {{ session_type | tojson }};
+    const sessionDate = {{ date | tojson }};
     const $ = (id) => document.getElementById(id);
     const arc = $('g-arc');
     const circ = arc ? parseFloat(arc.getAttribute('stroke-dasharray') || '0') : 0;
@@ -387,6 +388,7 @@
         const rpeChecked = endForm.querySelector('input[name="rpe"]:checked');
         const payload = {
           session_type: sessionType,
+          date: sessionDate,  // sent later: it counts for the day it was done
           rpe: rpeChecked ? rpeChecked.value : 'right',
           logs: Object.values(perfLogs),
         };
