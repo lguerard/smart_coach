@@ -1086,17 +1086,19 @@ Health Connect → Drive :
 > **Sécurité.** Au premier lancement, le premier venu sur le réseau crée le
 > compte admin de NutriTrace : le créer tout de suite (étape 1). Ne jamais
 > désactiver la gestion des utilisateurs (*Settings → User Management*) :
-> NutriTrace tournerait alors sans aucune connexion. Ne jamais publier le
-> port 3001 sur Internet.
+> NutriTrace tournerait alors sans aucune connexion. Pour l'utiliser
+> dehors, passer par un tunnel ou un reverse proxy HTTPS (jamais le port
+> 3001 ouvert tel quel), et seulement **après** avoir créé le compte admin.
 
 1. **Créer son compte sur NutriTrace (`http://<serveur>:3001`)** : ouvrir
    l'interface web (ou l'APK Android officiel `TraceApps/nutritrace`),
    créer le compte admin (le premier compte créé), puis un compte par autre
-   membre du foyer qui utilise Smart Coach, **passé admin** : NutriTrace
-   réserve les tokens API et les webhooks aux admins, et chacun ne pousse
-   que ses propres repas (la gestion des utilisateurs doit rester active).
-   L'APK Android officiel refuse `http://` : il lui faut une adresse
-   HTTPS, par exemple `tailscale serve --bg 3001` sur le serveur. En option,
+   membre du foyer qui utilise Smart Coach, **passé admin le temps des
+   étapes 2 et 3** : NutriTrace réserve la création des tokens API et des
+   webhooks aux admins, et chacun ne pousse que ses propres repas. Les
+   remettre ensuite en simple utilisateur : token et webhook continuent de
+   marcher. L'APK Android officiel refuse `http://` : il lui faut une
+   adresse HTTPS (tunnel Cloudflare, reverse proxy). En option,
    importer votre historique MyFitnessPal
    dans *Settings → Import*.
 2. **Générer un token API** (chaque personne, connectée à son propre
