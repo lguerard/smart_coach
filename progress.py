@@ -661,6 +661,17 @@ def macro_targets(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
             calorie_target = adjusted
             result["calorie_target_kcal"] = calorie_target
 
+        raw_offset = (db.get_setting(conn, user_id, "tdee_manual_offset_kcal") or "0").strip()
+        try:
+            tdee_offset = max(-400, min(400, round(float(raw_offset.replace(",", ".")))))
+        except ValueError:
+            tdee_offset = 0
+        if tdee_offset:
+            adjusted = max(CALORIE_FLOOR_KCAL, calorie_target + tdee_offset) if tdee_offset < 0 else calorie_target + tdee_offset
+            result["tdee_manual_offset_kcal"] = adjusted - calorie_target
+            calorie_target = adjusted
+            result["calorie_target_kcal"] = calorie_target
+
     protein_ratio = db.get_setting(conn, user_id, "protein_target_g_per_kg")
     fat_ratio = db.get_setting(conn, user_id, "fat_target_g_per_kg")
     macro_kg = macro_weight_kg(conn, user_id, weight_kg)

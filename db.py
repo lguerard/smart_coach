@@ -965,6 +965,129 @@ CREATE TABLE IF NOT EXISTS social_nudges (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_social_nudges_to ON social_nudges(to_user_id, created_at);
+
+-- Lab biomarker vault (blood panels & longevity markers).
+CREATE TABLE IF NOT EXISTS biomarkers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    marker_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    value REAL NOT NULL,
+    unit TEXT NOT NULL,
+    opt_low REAL,
+    opt_high REAL,
+    note TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_biomarkers_user ON biomarkers(user_id, marker_key, local_date DESC);
+
+-- Blood pressure measurements (clinical vault & morning card).
+CREATE TABLE IF NOT EXISTS blood_pressure (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    systolic INTEGER NOT NULL,
+    diastolic INTEGER NOT NULL,
+    pulse INTEGER,
+    note TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bp_user ON blood_pressure(user_id, local_date DESC);
+
+-- Daily joint stiffness / early-warning scores (0-3) driving prehab & swaps.
+CREATE TABLE IF NOT EXISTS joint_signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    joint_key TEXT NOT NULL,
+    severity INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(user_id, local_date, joint_key)
+);
+CREATE INDEX IF NOT EXISTS idx_joint_signals_user ON joint_signals(user_id, local_date DESC);
+
+-- Pinned biomechanical form cues and short-clip check summaries per exercise.
+CREATE TABLE IF NOT EXISTS form_cues (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    exercise_key TEXT NOT NULL,
+    cue TEXT NOT NULL,
+    analysis_json TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, exercise_key)
+);
+
+-- N=1 self-experiments & daily adherence logs + graduated personal playbook rules.
+CREATE TABLE IF NOT EXISTS experiments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    protocol_key TEXT,
+    target_days INTEGER NOT NULL DEFAULT 14,
+    start_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    summary TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_experiments_user ON experiments(user_id, status, id DESC);
+
+CREATE TABLE IF NOT EXISTS experiment_logs (
+    experiment_id INTEGER NOT NULL REFERENCES experiments(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    adhered INTEGER NOT NULL DEFAULT 1,
+    note TEXT,
+    PRIMARY KEY (experiment_id, local_date)
+);
+
+CREATE TABLE IF NOT EXISTS playbook_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rule TEXT NOT NULL,
+    impact TEXT,
+    source TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_playbook_user ON playbook_rules(user_id, id DESC);
+
+-- 2-second quick capture audit log (iOS Shortcuts / Android Quick Tiles / bar).
+CREATE TABLE IF NOT EXISTS quick_captures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    local_date TEXT NOT NULL,
+    source TEXT NOT NULL,
+    raw_text TEXT NOT NULL,
+    parsed_kind TEXT NOT NULL,
+    parsed_summary TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quick_captures_user ON quick_captures(user_id, id DESC);
+
+-- Deterministic live adaptation & undo audit trail.
+CREATE TABLE IF NOT EXISTS adaptation_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    local_date TEXT NOT NULL,
+    trigger_label TEXT NOT NULL,
+    effects TEXT NOT NULL,
+    undo_kind TEXT,
+    undone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_adaptation_log_user ON adaptation_log(user_id, id DESC);
+
+-- Per-day intra-day signals, storm mode, overrides and Garmin sync approval key.
+CREATE TABLE IF NOT EXISTS day_signals (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    last_coffee_hhmm TEXT,
+    meeting_hours INTEGER,
+    storm_mode TEXT,
+    overrides_json TEXT,
+    approved_sync_key TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, local_date)
+);
 """
 
 # Per-user weekly plan: weekday ("0"=Monday ... "6"=Sunday) -> session
@@ -1109,6 +1232,15 @@ DEFAULT_SETTINGS = {
     "nutritrace_api_token": "",
     "nutritrace_webhook_secret": "",
     "nutritrace_last_webhook": "",
+    # Lumen OS & 6 adaptive smart-coaching engines.
+    "periodization_phase": "recomp",
+    "periodization_start": "",
+    "periodization_weeks": "12",
+    "desk_hours_default": "8",
+    "quick_capture_token": "",
+    "tz_shift_preset": "home",
+    "tdee_manual_offset_kcal": "0",
+    "streak_freezes_left": "2",
 }
 
 

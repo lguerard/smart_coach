@@ -186,6 +186,49 @@ def night(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]:
                 "dips": dips, "dips_per_hour": round(dips / (in_bed / 60), 1),
                 "below_90_pct": round(100 * sum(v < 90 for v in values) / len(values))}
     resp = [v for _, v in samples["resp"]]
+    total_s = max(1.0, (end - start).total_seconds())
+    deep_min = round(length({DEEP}))
+    rem_min = round(length({REM}))
+    light_min = max(0, round(sleep) - deep_min - rem_min)
+
+    hr_series: list[dict] = []
+    if hr:
+        step = max(1, len(hr) // 36)
+        picked = hr[::step]
+        if picked[-1] != hr[-1]:
+            picked = picked + [hr[-1]]
+        hr_series = [
+            {
+                "p": round(max(0.0, min(1.0, (t - start).total_seconds() / total_s)), 3),
+                "bpm": round(v),
+            }
+            for t, v in picked
+        ]
+
+    stage_bands: list[dict] = []
+    for a, b, kind in stages:
+        p0 = max(0.0, min(1.0, (a - start).total_seconds() / total_s))
+        p1 = max(0.0, min(1.0, (b - start).total_seconds() / total_s))
+        if p1 <= p0:
+            continue
+        lbl = (
+            "awake" if kind in AWAKE_STAGES else
+            "deep" if kind == DEEP else
+            "rem" if kind == REM else "light"
+        )
+        stage_bands.append({"p0": round(p0, 4), "p1": round(p1, 4), "s": lbl})
+    if not stage_bands and in_bed > 0:
+        cur_p = 0.0
+        for a, b, *_ in wakes:
+            w0 = max(cur_p, min(1.0, (a - start).total_seconds() / total_s))
+            w1 = max(w0, min(1.0, (b - start).total_seconds() / total_s))
+            if w0 > cur_p:
+                stage_bands.append({"p0": round(cur_p, 4), "p1": round(w0, 4), "s": "light"})
+            if w1 > w0:
+                stage_bands.append({"p0": round(w0, 4), "p1": round(w1, 4), "s": "awake"})
+            cur_p = w1
+        if cur_p < 1.0:
+            stage_bands.append({"p0": round(cur_p, 4), "p1": 1.0, "s": "light"})
 
     return {
         "date": date,
@@ -194,7 +237,9 @@ def night(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]:
         "end_iso": _local(end, tz).isoformat(),
         "in_bed_min": round(in_bed), "watch_sleep_min": round(watch_sleep),
         "sleep_min": round(sleep), "score": row["sleep_score"],
-        "deep_min": round(length({DEEP})), "rem_min": round(length({REM})),
+        "deep_min": deep_min, "rem_min": rem_min, "light_min": light_min,
+        "stage_bands": stage_bands,
+        "hr_series": hr_series,
         "wakes": [{"at": _hm(_local(a, tz)),
                    "minutes": max(1, round((b - a).total_seconds() / 60)),
                    "peak_bpm": round(p) if p else None, "watch": w,
