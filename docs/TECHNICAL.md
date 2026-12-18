@@ -1092,16 +1092,21 @@ Health Connect → Drive :
 1. **Créer son compte sur NutriTrace (`http://<serveur>:3001`)** : ouvrir
    l'interface web (ou l'APK Android officiel `TraceApps/nutritrace`),
    créer le compte admin (le premier compte créé), puis un compte par autre
-   membre du foyer qui utilise Smart Coach (les tokens API exigent un compte
-   connecté : la gestion des utilisateurs doit rester active). En option,
+   membre du foyer qui utilise Smart Coach, **passé admin** : NutriTrace
+   réserve les tokens API et les webhooks aux admins, et chacun ne pousse
+   que ses propres repas (la gestion des utilisateurs doit rester active).
+   L'APK Android officiel refuse `http://` : il lui faut une adresse
+   HTTPS, par exemple `tailscale serve --bg 3001` sur le serveur. En option,
    importer votre historique MyFitnessPal
    dans *Settings → Import*.
-2. **Générer un token API** : dans NutriTrace, *Settings → API Tokens*,
+2. **Générer un token API** (chaque personne, connectée à son propre
+   compte des deux côtés) : dans NutriTrace, *Settings → API Tokens*,
    créer un token avec le scope `mcp:read`, puis le coller dans Smart
    Coach (*Réglages → Sources & Sécurité → NutriTrace*) en laissant l'URL à
-   `http://nutritrace:3001` sur le même Docker Compose.
+   `http://nutritrace:3001` sur le même Docker Compose. Cliquer **Enregistrer** :
+   le secret du webhook n'apparaît qu'ensuite.
 3. **Brancher le webhook temps réel** : dans NutriTrace (*Settings →
-   Webhooks*, compte admin), créer un webhook avec l'URL interne et le
+   Webhooks*, même compte), créer un webhook avec l'URL interne et le
    secret générés dans Smart Coach (*Réglages → Sources & Sécurité*), en
    cochant `meal.logged`, `water.logged`, `body_stat.logged` et
    `goal.achieved`, puis cliquer sur **Tester & synchroniser**.
