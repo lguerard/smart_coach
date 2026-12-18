@@ -127,6 +127,7 @@
   {% if session_type and not already_done %}
   <form method="post" action="/seance/done" id="g-end-form" class="pt-2 space-y-4 text-left max-w-md mx-auto">
     <input type="hidden" name="session_type" value="{{ session_type }}">
+    <input type="hidden" name="date" value="{{ date }}">
     <input type="hidden" name="logs_json" id="g-logs-json" value="[]">
     <div class="sc-tile p-3.5 space-y-2 text-center">
       <p class="caption">Ressenti de la séance (optionnel)</p>

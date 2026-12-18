@@ -1266,20 +1266,22 @@ async def guided_session_done(request: Request):
         session_type = str(payload.get("session_type") or "")
         rpe = str(payload.get("rpe") or "")
         raw_logs = payload.get("logs") or payload.get("logs_json") or []
-        # A session finished offline is sent when the network is back,
-        # possibly after midnight: it belongs to the day it was done
-        # (the page's date), within the last two days.
-        try:
-            done_day = dt.date.fromisoformat(str(payload.get("date") or ""))
-            if 0 <= (dt.date.fromisoformat(date) - done_day).days <= 2:
-                date = done_day.isoformat()
-        except ValueError:
-            pass
+        raw_date = payload.get("date")
     else:
         form = await request.form()
         session_type = str(form.get("session_type", ""))
         rpe = str(form.get("rpe", ""))
         raw_logs = form.get("logs_json") or "[]"
+        raw_date = form.get("date")
+
+    # A session finished offline or started before midnight is sent when
+    # completed/replayed: keep the page's date within the last two days.
+    try:
+        done_day = dt.date.fromisoformat(str(raw_date or ""))
+        if 0 <= (dt.date.fromisoformat(date) - done_day).days <= 2:
+            date = done_day.isoformat()
+    except ValueError:
+        pass
 
     try:
         entries = raw_logs if isinstance(raw_logs, list) else json.loads(str(raw_logs or "[]"))
@@ -2079,22 +2081,31 @@ async def today_anyway(request: Request):
     coach's call (action=cancel). The coach's decision is left as is."""
     conn = get_conn()
     user_id = current_user_id(request)
-    form = await request.form()
+    username = request.session.get("username", "")
     date = today_str(conn, user_id)
-    if form.get("action") == "cancel":
-        day_actions.cancel_anyway(conn, user_id, date)
-        done = "Retour au choix du coach."
-    else:
-        offer = day_actions.send_anyway(conn, user_id, date)
-        if offer is None:
-            return RedirectResponse("/?" + urlencode(
-                {"pushed": "Rien à envoyer en plus aujourd'hui."}), status_code=303)
-        done = f"{offer['label']} niveau {offer['level']} gardée pour aujourd'hui."
-    # Watch AND calendar: the event must not still read "Repos" above a
-    # session the person chose to do.
-    pushed = day_actions.push_today(
-        conn, user_id, request.session.get("username", ""), date)
-    done += " " + day_actions.push_summary(pushed)
+    conn.close()
+    form = await request.form()
+    action = form.get("action")
+
+    def _run():
+        worker_conn = db.connect()
+        try:
+            if action == "cancel":
+                day_actions.cancel_anyway(worker_conn, user_id, date)
+                summary = "Retour au choix du coach."
+            else:
+                offer = day_actions.send_anyway(worker_conn, user_id, date)
+                if offer is None:
+                    return "Rien à envoyer en plus aujourd'hui."
+                summary = f"{offer['label']} niveau {offer['level']} gardée pour aujourd'hui."
+            # Watch AND calendar: the event must not still read "Repos" above a
+            # session the person chose to do.
+            pushed = day_actions.push_today(worker_conn, user_id, username, date)
+            return summary + " " + day_actions.push_summary(pushed)
+        finally:
+            worker_conn.close()
+
+    done = await run_in_threadpool(_run)
     return RedirectResponse("/?" + urlencode({"pushed": done}), status_code=303)
 
 
@@ -2109,18 +2120,28 @@ async def edit_today_level(request: Request):
     """
     conn = get_conn()
     user_id = current_user_id(request)
+    username = request.session["username"]
+    date = today_str(conn, user_id)
+    conn.close()
     form = await request.form()
     try:
         level = int(form.get("level", ""))
     except (TypeError, ValueError):
         return RedirectResponse(url="/", status_code=303)
+
     # A rest or recovery day has no level to edit (day_actions.
     # editable_level): the form is not shown for it, and a crafted post
     # gets nothing done.
-    done = day_actions.set_today_level(
-        conn, user_id, request.session["username"], today_str(conn, user_id),
-        level,
-    )
+    def _run():
+        worker_conn = db.connect()
+        try:
+            return day_actions.set_today_level(
+                worker_conn, user_id, username, date, level,
+            )
+        finally:
+            worker_conn.close()
+
+    done = await run_in_threadpool(_run)
     if not done:
         return RedirectResponse(url="/", status_code=303)
     params = {"pushed": day_actions.push_summary(
@@ -4693,8 +4714,8 @@ async def api_brain_signals(request: Request):
             lvl = int(float(str(payload["mental_stress"]).replace(",", ".")))
             cur_tags = life_modes.tags_for_date(conn, user_id, date)
             want_stress = lvl >= 6
-            if want_stress != ("stressed" in cur_tags):
-                life_modes.toggle_tag(conn, user_id, date, "stressed")
+            if want_stress != ("stress_pro" in cur_tags):
+                life_modes.toggle_tag(conn, user_id, date, "stress_pro")
             notes.append(f"Charge mentale {lvl}/10")
         except (TypeError, ValueError):
             pass
@@ -4714,12 +4735,23 @@ async def api_brain_signals(request: Request):
 async def api_brain_approve_sync(request: Request):
     conn = get_conn()
     user_id = current_user_id(request)
+    username = request.session.get("username", "")
     date = today_str(conn, user_id)
+    conn.close()
     payload = await _read_payload(request)
     sync_key = str(payload.get("sync_key") or "refresh")[:64]
-    done = coach_brain.approve_sync(
-        conn, user_id, date, sync_key, request.session.get("username", ""))
-    brain = coach_brain.compute(conn, user_id, date)
+
+    def _run():
+        worker_conn = db.connect()
+        try:
+            done = coach_brain.approve_sync(
+                worker_conn, user_id, date, sync_key, username)
+            brain = coach_brain.compute(worker_conn, user_id, date)
+            return done, brain
+        finally:
+            worker_conn.close()
+
+    done, brain = await run_in_threadpool(_run)
     if _wants_json(request):
         return JSONResponse({"ok": True, "brain": brain, "pushed": done["pushed"]})
     return _redirect_back(
@@ -4731,12 +4763,23 @@ async def api_brain_approve_sync(request: Request):
 async def api_brain_override(request: Request):
     conn = get_conn()
     user_id = current_user_id(request)
+    username = request.session.get("username", "")
     date = today_str(conn, user_id)
+    conn.close()
     payload = await _read_payload(request)
     undo_kind = str(payload.get("undo_kind") or "manual")[:40]
-    done = coach_brain.apply_override(
-        conn, user_id, date, undo_kind, request.session.get("username", ""))
-    brain = coach_brain.compute(conn, user_id, date)
+
+    def _run():
+        worker_conn = db.connect()
+        try:
+            done = coach_brain.apply_override(
+                worker_conn, user_id, date, undo_kind, username)
+            brain = coach_brain.compute(worker_conn, user_id, date)
+            return done, brain
+        finally:
+            worker_conn.close()
+
+    done, brain = await run_in_threadpool(_run)
     if _wants_json(request):
         return JSONResponse({"ok": True, "brain": brain, "pushed": done["pushed"]})
     return _redirect_back(

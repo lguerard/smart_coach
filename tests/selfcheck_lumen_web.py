@@ -221,6 +221,24 @@ def main() -> None:
         "SELECT 1 FROM session_feedback WHERE user_id = ? AND local_date = ?",
         (uid, today)).fetchone() is not None
 
+    # 10b. Online form POST after midnight also preserves the page's date
+    # within 2 days, and falls back to today when out of range.
+    yday2 = (today_d - dt.timedelta(days=2)).isoformat()
+    form_late = client.post("/seance/done", data={
+        "session_type": "lower_body", "date": yday2,
+        "rpe": "right", "logs_json": "[]"}, follow_redirects=False)
+    assert form_late.status_code == 303
+    assert conn.execute(
+        "SELECT 1 FROM session_feedback WHERE user_id = ? AND local_date = ?",
+        (uid, yday2)).fetchone() is not None
+    client.post("/seance/done", data={
+        "session_type": "lower_body", "date": "2001-01-01",
+        "rpe": "hard", "logs_json": "[]"}, follow_redirects=False)
+    row_today = conn.execute(
+        "SELECT rating FROM session_feedback WHERE user_id = ? AND local_date = ?",
+        (uid, today)).fetchone()
+    assert row_today is not None and row_today["rating"] == "hard"
+
     # 11. A browser-filled password is never saved as the NutriTrace token,
     # and a refused token shows in Settings.
     bad = client.post("/settings/nutritrace", data={
@@ -233,6 +251,13 @@ def main() -> None:
     db.set_setting(conn, uid, "nutritrace_api_error", "2026-12-18T09:00:00+00:00 HTTP 401")
     conn.commit()
     assert "refusé par NutriTrace" in client.get("/settings").text
+
+    # 12. mental_stress >= 6 toggles valid stress_pro day tag.
+    import life_modes
+
+    stress_res = client.post("/api/brain/signals", json={"mental_stress": 8})
+    assert stress_res.status_code == 200 and stress_res.json()["ok"] is True
+    assert "stress_pro" in life_modes.tags_for_date(db.connect(), uid, today)
 
     print("selfcheck_lumen_web.py: all checks passed")
 

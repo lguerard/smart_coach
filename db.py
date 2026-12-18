@@ -531,6 +531,7 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
     row_count INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ingest_runs_user ON ingest_runs(user_id);
+CREATE INDEX IF NOT EXISTS idx_ingest_runs_user_table ON ingest_runs(user_id, table_name, ran_at);
 
 -- Which days the latest Health Connect export actually reached, per
 -- table. Without this, a day the export never covered and a day the
@@ -1375,6 +1376,10 @@ def init_db(conn: sqlite3.Connection) -> None:
             conn.execute(
                 f"ALTER TABLE garmin_planned_workouts ADD COLUMN {column} TEXT"
             )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ingest_runs_user_table "
+        "ON ingest_runs(user_id, table_name, ran_at)"
+    )
     conn.commit()
 
 
