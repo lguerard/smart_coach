@@ -602,6 +602,15 @@ def handle_webhook(
         if has_api_access(conn, user_id):
             try:
                 res = sync_date(conn, user_id, date, session=session)
+                try:
+                    import coach_brain
+                    coach_brain.record_adaptation(
+                        conn, user_id, date,
+                        f"NutriTrace ({ev})",
+                        f"{res.get('nutrition_rows', 0)} repas · {res.get('water_ml', 0)} ml eau",
+                    )
+                except Exception:
+                    pass
                 return {"ok": True, "event": ev, "mode": "api_sync", **res}
             except requests.RequestException:
                 pass
@@ -611,11 +620,25 @@ def handle_webhook(
             )
             _record_ingest(conn, user_id, f"{NUTRITRACE_UUID_PREFIX}nutrition", count)
             conn.commit()
+            try:
+                import coach_brain
+                coach_brain.record_adaptation(
+                    conn, user_id, date, "NutriTrace (repas)", f"{count} créneau(x) synchronisé(s)",
+                )
+            except Exception:
+                pass
             return {"ok": True, "event": ev, "mode": "payload", "date": date, "nutrition_rows": count}
         if ev == "water.logged":
             water_rows = upsert_day_water(conn, user_id, date, payload.get("water_ml"))
             _record_ingest(conn, user_id, f"{NUTRITRACE_UUID_PREFIX}hydration", water_rows)
             conn.commit()
+            try:
+                import coach_brain
+                coach_brain.record_adaptation(
+                    conn, user_id, date, "NutriTrace (eau)", f"{payload.get('water_ml') or 0} ml",
+                )
+            except Exception:
+                pass
             return {"ok": True, "event": ev, "mode": "payload", "date": date, "water_rows": water_rows}
         return {"ok": True, "event": ev, "mode": "ack", "date": date}
 
@@ -625,6 +648,13 @@ def handle_webhook(
         if counts.get("weight"):
             _record_ingest(conn, user_id, f"{NUTRITRACE_UUID_PREFIX}weight", counts["weight"])
             conn.commit()
+        try:
+            import coach_brain
+            coach_brain.record_adaptation(
+                conn, user_id, date, "NutriTrace (mesure)", "Poids / tour de taille mis à jour",
+            )
+        except Exception:
+            pass
         return {"ok": True, "event": ev, "date": date, **counts}
 
     return {"ok": True, "event": ev, "mode": "ignored", "date": date}

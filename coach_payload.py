@@ -81,10 +81,22 @@ def build_payload(
             conn, user_id, today, scheduled, today_session["level"],
             today_session.get("values") or {},
         )
+    import coach_brain
+    import experiments as exp_mod
+    import joint_prehab
+    import longevity
+    import tdee_engine
+
     injuries = life_modes.active_injuries(conn, user_id, today)
     travel = life_modes.active_travel(conn, user_id, today)
     tags = life_modes.tags_for_date(conn, user_id, today)
     memories = life_modes.active_memories(conn, user_id, today)
+    brain = coach_brain.compute(conn, user_id, today)
+    tdee_info = tdee_engine.compute_tdee(conn, user_id, today)
+    period = longevity.periodization_state(conn, user_id, today)
+    joints = joint_prehab.today_status(conn, user_id, today)
+    active_exp = exp_mod.active_experiment(conn, user_id, today)
+    playbook = exp_mod.list_playbook(conn, user_id)
     return {
         "date": today,
         "language": language,
@@ -141,5 +153,28 @@ def build_payload(
         }} if travel else {}),
         **({"day_tags_today": tags} if tags else {}),
         **({"coach_memories": [m["note"] for m in memories]} if memories else {}),
+        "live_brain": {
+            "readiness": brain["readiness"],
+            "confidence_pct": brain["confidence_pct"],
+            "caffeine_at_bed_mg": brain["caffeine"]["caffeine_at_bed_mg"],
+            "wind_down": brain["caffeine"]["wind_down"],
+            "storm_mode": brain["storm"]["mode"],
+        },
+        **({"true_tdee": {
+            "kcal": tdee_info["true_tdee_kcal"],
+            "confidence_pct": tdee_info["confidence_pct"],
+            "locked": tdee_info["locked"],
+            "sensor_gap_kcal": tdee_info["sensor_gap_kcal"],
+        }} if tdee_info.get("true_tdee_kcal") else {}),
+        "periodization": {
+            "phase": period["label"],
+            "week": f"{period['week']}/{period['total_weeks']}",
+        },
+        **({"joint_alerts": [a["reason"] for a in joints["alerts"]]} if joints.get("alerts") else {}),
+        **({"active_experiment": {
+            "title": active_exp["title"],
+            "day": f"{active_exp['day_num']}/{active_exp['target_days']}",
+        }} if active_exp else {}),
+        **({"playbook_rules": [r["rule"] for r in playbook[:5]]} if playbook else {}),
         **metrics.history_snapshot(conn, user_id, today),
     }
