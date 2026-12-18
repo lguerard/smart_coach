@@ -226,18 +226,18 @@
     </section>
   </div>
 
-  <!-- Right 5 cols: MFP Goal + Weekly Balance / Calorie Banking + Correction -->
+  <!-- Right 5 cols: Daily targets + Weekly Balance / Calorie Banking + Correction -->
   <div class="space-y-5">
     {% if mfp_goal %}
     {% set g = mfp_goal %}
     <section class="card p-5 space-y-3" id="objectif-mfp">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="card-title">{{ icon('target', 16) }} Objectif MyFitnessPal</h2>
+        <h2 class="card-title">{{ icon('target', 16) }} Objectifs du jour</h2>
         {% if not g.stale %}<span class="badge" style="--badge: var(--green);">{{ icon('check', 12) }} à jour</span>
         {% else %}<span class="badge" style="--badge: var(--orange);">{{ 'à mettre à jour' if g.saved else 'à reporter' }}</span>{% endif %}
       </div>
       <p class="text-xs" style="color: var(--text-secondary);">
-        Recopie-le dans <strong>Plus › Objectifs › calories et macronutriments</strong> pour aligner MFP avec le coach.
+        Recopie-les dans les objectifs de ton appli de suivi (calories fixes, macros en grammes) : elle affichera les mêmes repères que le coach.
       </p>
       <div class="grid grid-cols-2 gap-2.5">
         {% for key, label, unit, color in [('kcal', 'Calories', '', 'orange'), ('protein_g', 'Protéines', 'g', 'accent'), ('carbs_g', 'Glucides', 'g', 'blue'), ('fat_g', 'Lipides', 'g', 'yellow')] %}
@@ -256,7 +256,7 @@
         {% endfor %}
       </div>
       <div class="p-3 rounded-xl text-xs" style="background: var(--well);">
-        <p class="caption mb-1">Version gratuite · en pourcentages</p>
+        <p class="caption mb-1">Si ton appli ne prend que des pourcentages</p>
         <p class="num font-semibold" style="color: var(--text-primary);">Glucides {{ g.split.carbs_pct }} % · Lipides {{ g.split.fat_pct }} % · Protéines {{ g.split.protein_pct }} %</p>
         <p class="mt-1" style="color: var(--muted);">Soit ~{{ g.split.carbs_g }} g G, {{ g.split.fat_g }} g L, {{ g.split.protein_g }} g P (pas de 5 %).</p>
       </div>
@@ -266,7 +266,7 @@
         </p>
         {% if g.stale %}
         <form method="post" action="/repas/objectif-mfp">
-          <button class="btn btn-primary btn-sm">{{ icon('check', 13) }} C'est fait dans MFP</button>
+          <button class="btn btn-primary btn-sm">{{ icon('check', 13) }} C'est reporté</button>
         </form>
         {% endif %}
       </div>
