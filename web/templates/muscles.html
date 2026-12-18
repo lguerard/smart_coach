@@ -81,6 +81,118 @@
   {% endif %}
 </section>
 
+{% if joints is defined and joints %}
+<!-- 1b. Joint Early-Warning & Desk Prehab Studio -->
+<section class="lm-plane p-5 space-y-4" id="joints">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <p class="caption">Alerte Articulaire Précoce &amp; Préhab Bureau</p>
+      <h2 class="text-base font-semibold mt-0.5">Signalement 1-clic &amp; substitutions automatiques</h2>
+    </div>
+    <span class="sc-badge num" style="background: var(--well); color: var(--text-secondary);">Assise : {{ desk_hours | default(8) }} h / j</span>
+  </div>
+
+  {% if joints.swaps %}
+  <div class="sc-tile p-3.5 text-xs space-y-1" style="border-color: color-mix(in srgb, var(--amber) 45%, transparent);">
+    <p class="caption" style="color: var(--amber);">Substitutions protectrices actives</p>
+    {% for sw in joints.swaps %}
+    <p><strong>{{ sw.label }}</strong> : {{ sw.avoid }} → <span style="color: var(--jade);">{{ sw.use }}</span></p>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      {% for jkey, j in joints.joints.items() %}
+      <div class="sc-tile p-3.5 space-y-2" style="{{ 'border-color: color-mix(in srgb, var(--amber) 50%, transparent);' if j.early_warning }}">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-semibold">{{ j.label }}</span>
+          {% if j.early_warning %}
+          <span class="sc-badge num" style="background: var(--warning-soft); color: var(--warning);">Alerte ({{ j.count_10d }}/10j)</span>
+          {% elif j.count_10d %}
+          <span class="text-[11px] num" style="color: var(--muted);">{{ j.count_10d }} j / 10j</span>
+          {% endif %}
+        </div>
+        <div class="flex items-center gap-1">
+          {% for sev, slbl in [(0, 'OK'), (1, '1·Raide'), (2, '2·Gêne'), (3, '3·Douleur')] %}
+          <form method="post" action="/api/joints/set" class="flex-1">
+            <input type="hidden" name="joint_key" value="{{ jkey }}">
+            <input type="hidden" name="severity" value="{{ sev }}">
+            <input type="hidden" name="next" value="/muscles#joints">
+            <button type="submit" class="lm-pill-btn w-full px-1 text-[11px] {{ 'is-on' if j.severity == sev }}"
+                    style="min-height: 26px;">{{ slbl }}</button>
+          </form>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="lg:col-span-5 sc-tile p-4 space-y-2.5">
+      <p class="caption">Routine Préhab (~4 min)</p>
+      <ul class="space-y-2 text-xs">
+        {% for step in prehab %}
+        <li class="flex items-start justify-between gap-2 pb-1.5" style="border-bottom: 1px solid var(--border);">
+          <div>
+            <p class="font-medium">{{ step.move }}</p>
+            <p class="text-[11px]" style="color: var(--muted);">{{ step.why }}</p>
+          </div>
+          <span class="num font-semibold shrink-0" style="color: var(--jade);">{{ step.duration }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if (structural is defined and structural) or (form_cues is defined) %}
+<div class="sc-grid-2">
+  {% if structural is defined and structural %}
+  <section class="lm-plane p-5 space-y-3" id="structural-balance">
+    <p class="caption">Équilibre Structural (14 jours)</p>
+    <div class="space-y-3">
+      {% for item in structural %}
+      <div class="sc-tile p-3.5 space-y-1.5">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-semibold">{{ item.label }}</span>
+          <span class="num font-semibold" style="color: var(--{{ item.tone }}, var(--muted));">{{ item.ratio_text }}</span>
+        </div>
+        <div class="h-2 rounded-full overflow-hidden flex" style="background: var(--well-hover);">
+          <span style="width: {{ item.left_pct }}%; background: var(--cobalt);"></span>
+          <span style="width: {{ item.right_pct }}%; background: var(--jade);"></span>
+        </div>
+        <p class="text-[11px]" style="color: var(--text-secondary);">{{ item.note }}</p>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="lm-plane p-5 space-y-3" id="form-cues">
+    <p class="caption">Repères Techniques (Form Cues)</p>
+    {% if form_cues %}
+    <ul class="space-y-1.5 text-xs">
+      {% for ex_key, fc in form_cues.items() %}
+      <li class="sc-tile px-3 py-2 flex items-center justify-between gap-2">
+        <span class="font-semibold">{{ ex_key }}</span>
+        <span style="color: var(--text-secondary);">{{ fc.cue }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-xs" style="color: var(--muted);">Enregistre un repère clé par mouvement (tempo, alignement genoux, respiration).</p>
+    {% endif %}
+    <form method="post" action="/api/joints/form-cue" class="grid sm:grid-cols-5 gap-2 pt-1 text-xs">
+      <input type="hidden" name="next" value="/muscles#form-cues">
+      <input type="text" name="exercise_key" required placeholder="Exercice (ex. goblet_squat)" class="sm:col-span-2 sc-input rounded-xl border px-2.5 py-1.5" style="border-color: var(--border); background: var(--well);">
+      <input type="text" name="cue" required placeholder="Repère (ex. 3s descente, genoux ouverts)" class="sm:col-span-2 sc-input rounded-xl border px-2.5 py-1.5" style="border-color: var(--border); background: var(--well);">
+      <button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
+    </form>
+  </section>
+</div>
+{% endif %}
+
 <!-- 2. Training Load (CTL/ATL/TSB) & Level Progression -->
 <div class="sc-grid-2">
   <section class="card p-5 space-y-3">

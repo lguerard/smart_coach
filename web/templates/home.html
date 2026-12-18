@@ -160,6 +160,118 @@
 </div>
 {% endif %}
 
+{% if brain is defined and brain %}
+{% set bf = brain.get('fuel', {}) %}
+{% set ba = brain.get('activity', {}) %}
+{% set bc = brain.get('caffeine', {}) %}
+{% set bs = brain.get('storm', {}) %}
+{% set bna = brain.get('next_action', {}) %}
+{% set ps = brain.get('sport', {}).get('pending_sync') %}
+{% set ready_v = [0, [100, (brain.get('readiness') or 0)] | min] | max %}
+{% set kcal_pct = [0, [100, (100 * (bf.get('kcal_logged') or 0) / ([1, (bf.get('kcal_goal') or 2200)] | max)) | round | int] | min] | max %}
+{% set step_pct = [0, [100, (100 * (ba.get('steps') or 0) / ([1, (ba.get('step_goal') or 8000)] | max)) | round | int] | min] | max %}
+<section class="lm-plane p-5 sm:p-6 space-y-4">
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+    <div class="lg:col-span-4 flex items-center gap-4">
+      <button type="button" data-trust-open class="relative w-32 h-32 shrink-0 bg-transparent border-0 p-0 cursor-pointer" title="Voir le calcul déterministe">
+        <svg viewBox="0 0 140 140" class="w-32 h-32" aria-label="Anneaux Préparation, Nutrition et Pas">
+          <circle cx="70" cy="70" r="60" fill="none" stroke="var(--grid)" stroke-width="8"/>
+          <circle cx="70" cy="70" r="60" fill="none" stroke="var(--jade)" stroke-width="8" stroke-linecap="round"
+                  stroke-dasharray="{{ (ready_v * 3.77) | round(1) }} 377" transform="rotate(-90 70 70)"/>
+          <circle cx="70" cy="70" r="47" fill="none" stroke="var(--grid)" stroke-width="7"/>
+          <circle cx="70" cy="70" r="47" fill="none" stroke="var(--cobalt)" stroke-width="7" stroke-linecap="round"
+                  stroke-dasharray="{{ (kcal_pct * 2.95) | round(1) }} 295" transform="rotate(-90 70 70)"/>
+          <circle cx="70" cy="70" r="35" fill="none" stroke="var(--grid)" stroke-width="6"/>
+          <circle cx="70" cy="70" r="35" fill="none" stroke="var(--amber)" stroke-width="6" stroke-linecap="round"
+                  stroke-dasharray="{{ (step_pct * 2.20) | round(1) }} 220" transform="rotate(-90 70 70)"/>
+        </svg>
+        <span class="absolute inset-0 flex flex-col items-center justify-center">
+          <span class="lm-hero-num text-2xl">{{ brain.get('readiness', '–') }}</span>
+          <span class="text-[10px] font-semibold uppercase tracking-wider" style="color: var(--muted);">Prêt</span>
+        </span>
+      </button>
+      <div class="min-w-0 space-y-1.5 text-xs">
+        <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full shrink-0" style="background: var(--jade);"></span><span style="color: var(--text-secondary);">Préparation</span><strong class="num ml-auto">{{ ready_v }} %</strong></div>
+        <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full shrink-0" style="background: var(--cobalt);"></span><span style="color: var(--text-secondary);">Apport</span><strong class="num ml-auto">{{ bf.get('kcal_logged', 0) }} / {{ bf.get('kcal_goal', 2200) }}</strong></div>
+        <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full shrink-0" style="background: var(--amber);"></span><span style="color: var(--text-secondary);">Pas</span><strong class="num ml-auto">{{ ba.get('steps', 0) }} / {{ ba.get('step_goal', 8000) }}</strong></div>
+        {% if periodization is defined and periodization %}
+        <div class="pt-1 flex items-center gap-1.5">
+          <a href="/programme" class="sc-badge num" style="background: var(--well); color: var(--text-secondary);">{{ periodization.label }} · S{{ periodization.week }}/{{ periodization.total_weeks }}</a>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="lg:col-span-8 space-y-3">
+      <div class="sc-tile p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+           style="border-color: color-mix(in srgb, var(--jade) 28%, var(--border));">
+        <div class="space-y-1 min-w-0">
+          <p class="caption" style="color: var(--jade);">{{ bna.get('tag', 'Prochaine action') }}</p>
+          <p class="text-sm font-semibold">{{ bna.get('headline', '') }}</p>
+          <p class="text-xs" style="color: var(--text-secondary);">{{ bna.get('body', '') }}</p>
+        </div>
+        {% set ctype = bna.get('cta_type', 'focus') %}
+        {% if ctype in ('hyd_250', 'hyd_500', 'steps') %}
+        <button type="button" data-lumen-cta="{{ ctype }}" class="lm-pill-btn is-solid shrink-0">{{ bna.get('cta', 'Agir') }}</button>
+        {% elif ctype == 'prehab' %}
+        <a href="/muscles#joints" class="lm-pill-btn is-solid shrink-0">{{ bna.get('cta', 'Voir Préhab') }}</a>
+        {% elif ctype == 'sleep' %}
+        <a href="/sommeil" class="lm-pill-btn is-solid shrink-0">{{ bna.get('cta', 'Voir Sommeil') }}</a>
+        {% elif ctype == 'storm' %}
+        <a href="/trends#storm" class="lm-pill-btn is-solid shrink-0">{{ bna.get('cta', 'Voir Bouclier') }}</a>
+        {% else %}
+        <a href="/seance" class="lm-pill-btn is-solid shrink-0">{{ bna.get('cta', 'Démarrer') }}</a>
+        {% endif %}
+      </div>
+
+      {% if bs.get('mode') != 'normal' or ps %}
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        {% if bs.get('mode') != 'normal' %}
+        <a href="/trends#storm" class="sc-badge" style="background: var(--coral-soft); color: var(--coral);">
+          {{ icon('shield', 13) }} Bouclier {{ 'Maladie' if bs.get('mode') == 'illness' else 'Cognitif' }} actif · Séries protégées ({{ bs.get('streak_freezes', 0) }})
+        </a>
+        {% endif %}
+        {% if ps %}
+        <form method="post" action="/api/brain/approve-sync" class="inline-flex items-center gap-2 sc-tile px-3 py-1.5">
+          <input type="hidden" name="sync_key" value="{{ ps.key }}">
+          <input type="hidden" name="next" value="/">
+          <span class="text-xs" style="color: var(--amber);">Adaptation : <strong>{{ ps.after }}</strong></span>
+          <button type="submit" class="btn btn-primary btn-sm">Valider</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+    <div class="sc-tile p-3 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <p class="caption">Eau · Cible {{ (bf.get('hyd_goal_ml', 2500) / 1000) | round(1) | string | replace('.', ',') }} L</p>
+        <p class="font-semibold num mt-0.5"><span data-water-val>{{ bf.get('hyd_ml', 0) }}</span> ml <span style="color: var(--muted);">(reste {{ bf.get('hyd_rem_ml', 0) }})</span></p>
+      </div>
+      <button type="button" class="sc-water-btn shrink-0" data-water-add="250">+250</button>
+    </div>
+    <a href="/progress" class="sc-tile sc-tile-hover p-3 block">
+      <p class="caption">True TDEE &amp; Reste</p>
+      <p class="font-semibold num mt-0.5">{{ bf.get('rem_kcal', 0) }} kcal · {{ bf.get('rem_prot', 0) }} g P</p>
+      <p class="text-[11px] num" style="color: var(--muted);">{% if tdee is defined and tdee.get('true_tdee_kcal') and not tdee.get('locked') %}{{ tdee.true_tdee_kcal }} kcal réel{% else %}Calibrage {{ brain.get('confidence_pct', 0) }} %{% endif %}</p>
+    </a>
+    <a href="/sommeil" class="sc-tile sc-tile-hover p-3 block">
+      <p class="caption">Sas Sommeil &amp; Caféine</p>
+      <p class="font-semibold num mt-0.5">Écrans {{ bc.get('wind_down', '22:35') }}</p>
+      <p class="text-[11px] num" style="color: var(--{{ 'warning' if bc.get('late_coffee') else 'muted' }});">{{ bc.get('caffeine_at_bed_mg', 0) }} mg au coucher · {{ bc.get('last_coffee', 'Aucun') }}</p>
+    </a>
+    <a href="/muscles#joints" class="sc-tile sc-tile-hover p-3 block">
+      <p class="caption">Articulations &amp; Préhab</p>
+      {% set j_alerts = joints.get('alerts', []) if joints is defined else [] %}
+      <p class="font-semibold num mt-0.5" style="color: var(--{{ 'warning' if j_alerts else 'good' }});">{{ j_alerts | length }} alerte{{ 's' if (j_alerts | length) > 1 }}</p>
+      <p class="text-[11px] truncate" style="color: var(--muted);">{{ prehab[0].move if prehab is defined and prehab else 'Routine 3 min prête' }}</p>
+    </a>
+  </div>
+</section>
+{% endif %}
+
 {% set hl = home_layout if home_layout is defined else {'order': ['todo', 'session', 'biometrics', 'tags', 'bottom'], 'hidden': []} %}
 <div id="home-sections" class="flex flex-col gap-5">
 {# ---------- Unified À faire maintenant ---------- #}
@@ -1182,6 +1294,39 @@
         p.hidden = p.dataset.optPanel !== tab;
       });
     }));
+  })();
+
+  // Lumen Next Action CTA
+  (() => {
+    document.querySelectorAll('[data-lumen-cta]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const kind = btn.dataset.lumenCta;
+        btn.disabled = true;
+        try {
+          if (kind === 'hyd_250' || kind === 'hyd_500') {
+            const ml = kind === 'hyd_500' ? 500 : 250;
+            const res = await fetch('/water/add', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ ml }),
+            });
+            if (res.ok && window.scToast) window.scToast(`+${ml} ml d'eau enregistrés`);
+          } else if (kind === 'steps') {
+            const res = await fetch('/api/quick-capture', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ text: 'pas 1500' }),
+            });
+            if (res.ok && window.scToast) window.scToast('+1 500 pas ajoutés');
+          }
+          setTimeout(() => location.reload(), 300);
+        } catch (err) {
+          btn.disabled = false;
+        }
+      });
+    });
   })();
 </script>
 {% endblock %}

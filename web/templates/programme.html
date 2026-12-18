@@ -34,6 +34,125 @@
   </div>
 </section>
 
+{% if periodization is defined and periodization %}
+<section class="lm-plane p-5 space-y-4" id="periodization">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <p class="caption">Périodisation Multi-Mois &amp; Cap</p>
+      <h2 class="text-base font-semibold mt-0.5">
+        {{ periodization.label }} · Semaine <span class="num">{{ periodization.week }} / {{ periodization.total_weeks }}</span>
+      </h2>
+      <p class="text-xs mt-0.5" style="color: var(--text-secondary);">{{ periodization.target }}</p>
+    </div>
+    <div class="flex flex-wrap gap-1.5">
+      {% for pkey, pmeta in periodization.phases.items() %}
+      <form method="post" action="/api/longevity/phase">
+        <input type="hidden" name="phase" value="{{ pkey }}">
+        <input type="hidden" name="weeks" value="{{ periodization.total_weeks }}">
+        <input type="hidden" name="next" value="/programme">
+        <button type="submit" class="lm-pill-btn {{ 'is-on' if periodization.phase == pkey }}">{{ pmeta.label }}</button>
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="space-y-1.5">
+    <div class="h-2 rounded-full overflow-hidden" style="background: var(--well);">
+      <div class="h-full rounded-full" style="width: {{ [100, (100 * periodization.week / ([1, periodization.total_weeks] | max)) | round | int] | min }}%; background: var(--jade);"></div>
+    </div>
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs" style="color: var(--muted);">
+      <span>{{ periodization.auto_exit }}</span>
+      <span class="num">Benchmark : S{{ periodization.benchmark_week }}</span>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if (pillars_star is defined and pillars_star) or (cardio_8020 is defined and cardio_8020) %}
+<div class="sc-grid-2">
+  {% if pillars_star is defined and pillars_star %}
+  <section class="lm-plane p-5 space-y-3" id="north-star">
+    <div class="flex items-center justify-between gap-2">
+      <div>
+        <p class="caption">Étoile du Nord · Longévité</p>
+        <h2 class="text-sm font-semibold mt-0.5">5 piliers fonctionnels</h2>
+      </div>
+      <a href="/muscles#joints" class="text-xs underline" style="color: var(--accent-text);">Articulations &amp; Préhab</a>
+    </div>
+    {% set vecs = [(0.0, -1.0), (0.9511, -0.3090), (0.5878, 0.8090), (-0.5878, 0.8090), (-0.9511, -0.3090)] %}
+    <div class="flex flex-col sm:flex-row items-center gap-4">
+      <svg viewBox="0 0 200 186" class="w-44 h-40 shrink-0" role="img" aria-label="Radar Étoile du Nord 5 piliers">
+        {% for scale in [0.35, 0.68, 1.0] %}
+        <polygon fill="none" stroke="var(--grid)" stroke-width="1"
+                 points="{% for vx, vy in vecs %}{{ (100 + vx * 64 * scale)|round(1) }},{{ (96 + vy * 64 * scale)|round(1) }}{{ ' ' if not loop.last }}{% endfor %}"/>
+        {% endfor %}
+        {% for vx, vy in vecs %}
+        <line x1="100" y1="96" x2="{{ (100 + vx * 64)|round(1) }}" y2="{{ (96 + vy * 64)|round(1) }}" stroke="var(--grid)" stroke-width="1"/>
+        {% endfor %}
+        <polygon fill="var(--jade-soft)" stroke="var(--jade)" stroke-width="2"
+                 points="{% for p in pillars_star[:5] %}{% set vx, vy = vecs[loop.index0] %}{% set r = 64 * (p.score / 100.0) %}{{ (100 + vx * r)|round(1) }},{{ (96 + vy * r)|round(1) }}{{ ' ' if not loop.last }}{% endfor %}"/>
+        {% for p in pillars_star[:5] %}
+        {% set vx, vy = vecs[loop.index0] %}
+        {% set r = 64 * (p.score / 100.0) %}
+        <circle cx="{{ (100 + vx * r)|round(1) }}" cy="{{ (96 + vy * r)|round(1) }}" r="3.5" fill="var(--jade)"/>
+        {% endfor %}
+      </svg>
+      <ul class="w-full space-y-1.5 text-xs">
+        {% for p in pillars_star %}
+        <li class="sc-tile px-3 py-2 flex items-center justify-between gap-2" title="{{ p.star }}">
+          <span class="font-medium">{{ p.label }}</span>
+          <span class="num" style="color: var(--jade);">{{ p.val }} <span style="color: var(--muted);">({{ p.score }})</span></span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if cardio_8020 is defined and cardio_8020 %}
+  <section class="lm-plane p-5 space-y-3" id="polarized-8020">
+    <div class="flex items-center justify-between gap-2">
+      <div>
+        <p class="caption">Cardio Polarisé Seiler 80 / 20</p>
+        <h2 class="text-sm font-semibold mt-0.5">{{ cardio_8020.status_fr }}</h2>
+      </div>
+      <span class="sc-badge num" style="background: var(--{{ cardio_8020.tone }}-soft, var(--well)); color: var(--{{ cardio_8020.tone }}, var(--text-secondary));">
+        Plafond Z2 ≤ {{ cardio_8020.z2_ceil_bpm }} bpm
+      </span>
+    </div>
+    {% if cardio_8020.has_data %}
+    <div class="space-y-1.5">
+      <div class="h-3 rounded-full overflow-hidden flex" style="background: var(--well);">
+        <span style="width: {{ cardio_8020.z2_pct }}%; background: var(--jade);" title="Zone 2 : {{ cardio_8020.z2_pct }}%"></span>
+        <span style="width: {{ cardio_8020.z3_pct }}%; background: var(--amber);" title="Zone 3 : {{ cardio_8020.z3_pct }}%"></span>
+        <span style="width: {{ cardio_8020.z45_pct }}%; background: var(--coral);" title="Zone 4-5 : {{ cardio_8020.z45_pct }}%"></span>
+      </div>
+      <div class="flex justify-between text-xs num" style="color: var(--text-secondary);">
+        <span>Z2 Endurance : <strong>{{ cardio_8020.z2_pct }} %</strong> ({{ cardio_8020.z2_min }} min)</span>
+        <span>Z3 : {{ cardio_8020.z3_pct }} %</span>
+        <span>Z4–5 : <strong>{{ cardio_8020.z45_pct }} %</strong></span>
+      </div>
+    </div>
+    {% endif %}
+    <div class="grid grid-cols-2 gap-2.5 text-xs">
+      <div class="sc-tile p-3">
+        <p class="caption">Volume Z2 (7 j)</p>
+        <p class="font-semibold num mt-0.5">{{ cardio_8020.weekly_z2_min }} / 180 min</p>
+      </div>
+      <div class="sc-tile p-3">
+        <p class="caption">6 dernières semaines</p>
+        <div class="flex items-end gap-1.5 h-6 mt-1">
+          {% set mx = (cardio_8020.weekly_series | max) or 1 %}
+          {% for wm in cardio_8020.weekly_series %}
+          <span class="flex-1 rounded-sm" style="height: {{ [15, (100 * wm / mx) | round | int] | max }}%; background: var(--jade); opacity: {{ 0.45 if not loop.last else 1 }};" title="{{ wm }} min"></span>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if error %}
 <div class="card p-4 text-sm" style="border-color: var(--critical); color: var(--critical);">{{ error }}</div>
 {% elif pushed %}

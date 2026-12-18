@@ -196,6 +196,30 @@
             class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
         </label>
       </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2" style="border-top: 1px solid var(--border);">
+        <label class="block text-sm">Phase périodisation
+          <select name="periodization_phase" class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+            {% for pkey, pmeta in (periodization_phases if periodization_phases is defined else {}).items() %}
+            <option value="{{ pkey }}" {{ 'selected' if (settings.periodization_phase or 'recomp') == pkey }}>{{ pmeta.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="block text-sm">Assise bureau (h/j)
+          <input name="desk_hours_default" type="number" min="0" max="16" value="{{ settings.desk_hours_default or '8' }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+        <label class="block text-sm">Rythme circadien
+          <select name="tz_shift_preset" class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+            {% for tkey, tmeta in (tz_presets if tz_presets is defined else {}).items() %}
+            <option value="{{ tkey }}" {{ 'selected' if (settings.tz_shift_preset or 'home') == tkey }}>{{ tmeta.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="block text-sm">Offset TDEE manuel (kcal)
+          <input name="tdee_manual_offset_kcal" type="number" min="-400" max="400" step="10" value="{{ settings.tdee_manual_offset_kcal or '0' }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+        </label>
+      </div>
     </div>
   </div>
 
@@ -544,6 +568,49 @@
       </form>
     </div>
     {% endif %}
+  </div>
+
+  <div class="card p-5 space-y-4" id="quick-capture">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div>
+        <h2 class="card-title">{{ icon('zap', 16) }} Capture rapide 2 s · Webhook Android (HTTP Shortcuts / Tasker)</h2>
+        <p class="text-xs mt-0.5" style="color: var(--muted);">
+          Envoie une phrase (<code class="num">eau 500ml</code>, <code class="num">café 14h30</code>, <code class="num">genou gauche 2</code>) depuis un raccourci écran d'accueil Android.
+        </p>
+      </div>
+      <span class="badge shrink-0" style="--badge: var(--good);">{{ icon('check', 12) }} Jeton prêt</span>
+    </div>
+
+    <div class="grid sm:grid-cols-2 gap-3 text-xs">
+      <div class="sc-tile p-3 space-y-1.5">
+        <span class="font-medium block">URL Endpoint (POST)</span>
+        <div class="flex items-center gap-1.5">
+          <input id="quickCaptureUrl" type="text" readonly value="{{ capture_url | default('') }}"
+            class="w-full rounded-lg border px-2.5 py-1.5 text-xs num" style="border-color: var(--border); background: var(--surface);">
+          <button type="button" class="btn btn-sm shrink-0" data-copy-target="quickCaptureUrl">{{ icon('copy', 12) }} Copier</button>
+        </div>
+      </div>
+      <div class="sc-tile p-3 space-y-1.5">
+        <span class="font-medium block">Jeton Bearer (Header <code class="num">Authorization</code>)</span>
+        <div class="flex items-center gap-1.5">
+          <input id="quickCaptureToken" type="text" readonly value="{{ capture_token | default('') }}"
+            class="w-full rounded-lg border px-2.5 py-1.5 text-xs num" style="border-color: var(--border); background: var(--surface);">
+          <button type="button" class="btn btn-sm shrink-0" data-copy-target="quickCaptureToken">{{ icon('copy', 12) }} Copier</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sc-tile p-3 text-xs space-y-1">
+      <p class="caption">Exemple curl / HTTP Shortcuts</p>
+      <pre class="overflow-x-auto text-[11px] num" style="color: var(--text-secondary);">curl -X POST "{{ capture_url | default('') }}" \
+  -H "Authorization: Bearer {{ capture_token | default('') }}" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "eau 500ml"}'</pre>
+    </div>
+
+    <form method="post" action="/settings/capture-token/regenerate">
+      <button type="submit" class="btn btn-sm">{{ icon('refresh', 13) }} Régénérer le jeton Capture</button>
+    </form>
   </div>
 
   <div class="card p-5">

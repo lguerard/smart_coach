@@ -7,7 +7,7 @@
 <section class="card p-5 space-y-3">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="flex items-center gap-3 min-w-0">
-      <span class="session-icon" style="--day: var(--violet);">{{ icon('lock', 18) }}</span>
+      <span class="session-icon" style="--day: var(--azure);">{{ icon('lock', 18) }}</span>
       <div class="min-w-0">
         <h1 class="text-lg font-semibold">Corps — Coffre privé</h1>
         <p class="text-xs" style="color: var(--text-secondary);">Ton tour de taille et tes photos chiffrées, visibles par toi seul.</p>
@@ -46,7 +46,7 @@
     </div>
     {% if wh %}
     <div class="grid grid-cols-3 gap-2">
-      <div class="metric has-pop" tabindex="0" style="--metric-color: var(--violet);">
+      <div class="metric has-pop" tabindex="0" style="--metric-color: var(--azure);">
         <p class="caption">Dernier</p>
         <p class="metric-value">{{ ('%.1f'|format(wh[0].cm)) | replace('.', ',') }}<span class="metric-unit">cm</span></p>
         {{ sparkline(wh | reverse | map(attribute='cm') | list) }}
@@ -194,7 +194,7 @@
 <article class="card p-5 space-y-3.5">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <p class="text-sm font-semibold flex items-center gap-2">{{ icon('calendar', 14) }} {{ photo.local_date[8:10] }}/{{ photo.local_date[5:7] }}/{{ photo.local_date[:4] }}
-      <span class="badge" style="--badge: var(--violet);">{{ poses[photo.pose]|capitalize }}</span></p>
+      <span class="badge" style="--badge: var(--azure);">{{ poses[photo.pose]|capitalize }}</span></p>
     <div class="flex gap-2">
       <form method="post" action="/body/{{ photo.id }}/analyze"
         onsubmit="var b=this.querySelector('button'); b.disabled=true; b.textContent='Analyse…';">
