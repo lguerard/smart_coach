@@ -1083,6 +1083,11 @@ en parallèle de Smart Coach via `docker compose up -d` (port `3001` par
 défaut) et remplace l'attente de l'export quotidien MyFitnessPal →
 Health Connect → Drive :
 
+> **Sécurité.** Tant qu'il n'a qu'un seul compte, NutriTrace tourne sans
+> aucune connexion : n'importe qui sur le réseau local ouvre le journal.
+> Créer le second compte (étape 1) dès le premier lancement, et ne jamais
+> publier le port 3001 sur Internet.
+
 1. **Créer son compte sur NutriTrace (`http://<serveur>:3001`)** : ouvrir
    l'interface web (ou l'APK Android officiel `TraceApps/nutritrace`),
    créer un compte admin puis un second compte si plusieurs membres du

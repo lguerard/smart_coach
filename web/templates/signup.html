@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Créer un compte - Smart Coach</title>
-<meta name="theme-color" content="#0A0B0E">
+<meta name="theme-color" content="#000000">
 <link rel="icon" href="/static/icon-192.png" type="image/png">
 <script>
   (() => {
@@ -12,6 +12,10 @@
       const root = document.documentElement;
       const theme = localStorage.getItem('theme');
       if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme);
+      // Barre du navigateur aux couleurs Lumen, comme les pages connectées
+      const dark = theme ? theme === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.content = dark ? '#000000' : '#FBFBFD';
       const accent = localStorage.getItem('accent');
       if (accent === 'teal' || accent === 'blue' || accent === 'coral') root.setAttribute('data-accent', accent);
     } catch (e) {}
