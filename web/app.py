@@ -1266,20 +1266,22 @@ async def guided_session_done(request: Request):
         session_type = str(payload.get("session_type") or "")
         rpe = str(payload.get("rpe") or "")
         raw_logs = payload.get("logs") or payload.get("logs_json") or []
-        # A session finished offline is sent when the network is back,
-        # possibly after midnight: it belongs to the day it was done
-        # (the page's date), within the last two days.
-        try:
-            done_day = dt.date.fromisoformat(str(payload.get("date") or ""))
-            if 0 <= (dt.date.fromisoformat(date) - done_day).days <= 2:
-                date = done_day.isoformat()
-        except ValueError:
-            pass
+        raw_date = payload.get("date")
     else:
         form = await request.form()
         session_type = str(form.get("session_type", ""))
         rpe = str(form.get("rpe", ""))
         raw_logs = form.get("logs_json") or "[]"
+        raw_date = form.get("date")
+
+    # A session finished offline or started before midnight is sent when
+    # completed/replayed: keep the page's date within the last two days.
+    try:
+        done_day = dt.date.fromisoformat(str(raw_date or ""))
+        if 0 <= (dt.date.fromisoformat(date) - done_day).days <= 2:
+            date = done_day.isoformat()
+    except ValueError:
+        pass
 
     try:
         entries = raw_logs if isinstance(raw_logs, list) else json.loads(str(raw_logs or "[]"))
