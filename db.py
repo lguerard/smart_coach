@@ -1104,6 +1104,11 @@ DEFAULT_SETTINGS = {
     "home_layout": "",
     # "1": send Sunday evening weekly review push summary.
     "sunday_review_push": "1",
+    # NutriTrace real-time food & body stats sync (optional per-user override).
+    "nutritrace_url": "",
+    "nutritrace_api_token": "",
+    "nutritrace_webhook_secret": "",
+    "nutritrace_last_webhook": "",
 }
 
 
@@ -1347,6 +1352,16 @@ def get_user(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
     """Look up a user by id (for the session -> username display)."""
     return conn.execute(
         "SELECT id, username FROM users WHERE id = ?", (user_id,),
+    ).fetchone()
+
+
+def get_user_by_username(
+    conn: sqlite3.Connection, username: str,
+) -> sqlite3.Row | None:
+    """Look up an approved user by login name (for webhook routing)."""
+    return conn.execute(
+        "SELECT id, username FROM users WHERE username = ? AND approved = 1",
+        (username,),
     ).fetchone()
 
 
@@ -1631,7 +1646,9 @@ if __name__ == "__main__":
     # reject only touches PENDING accounts -- approved carol survives.
     reject_user(test_conn, carol)
     assert get_user(test_conn, carol) is not None
+    assert get_user_by_username(test_conn, "carol")["id"] == carol
     dave = create_user(test_conn, "dave", "password1234", approved=False)
+    assert get_user_by_username(test_conn, "dave") is None
     reject_user(test_conn, dave)
     assert get_user(test_conn, dave) is None
     assert test_conn.execute(
