@@ -1083,16 +1083,18 @@ en parallèle de Smart Coach via `docker compose up -d` (port `3001` par
 défaut) et remplace l'attente de l'export quotidien MyFitnessPal →
 Health Connect → Drive :
 
-> **Sécurité.** Tant qu'il n'a qu'un seul compte, NutriTrace tourne sans
-> aucune connexion : n'importe qui sur le réseau local ouvre le journal.
-> Créer le second compte (étape 1) dès le premier lancement, et ne jamais
-> publier le port 3001 sur Internet.
+> **Sécurité.** Au premier lancement, le premier venu sur le réseau crée le
+> compte admin de NutriTrace : le créer tout de suite (étape 1). Ne jamais
+> désactiver la gestion des utilisateurs (*Settings → User Management*) :
+> NutriTrace tournerait alors sans aucune connexion. Ne jamais publier le
+> port 3001 sur Internet.
 
 1. **Créer son compte sur NutriTrace (`http://<serveur>:3001`)** : ouvrir
    l'interface web (ou l'APK Android officiel `TraceApps/nutritrace`),
-   créer un compte admin puis un second compte si plusieurs membres du
-   foyer utilisent Smart Coach (les webhooks et tokens API exigent le mode
-   multi-utilisateurs). En option, importer votre historique MyFitnessPal
+   créer le compte admin (le premier compte créé), puis un compte par autre
+   membre du foyer qui utilise Smart Coach (les tokens API exigent un compte
+   connecté : la gestion des utilisateurs doit rester active). En option,
+   importer votre historique MyFitnessPal
    dans *Settings → Import*.
 2. **Générer un token API** : dans NutriTrace, *Settings → API Tokens*,
    créer un token avec le scope `mcp:read`, puis le coller dans Smart
