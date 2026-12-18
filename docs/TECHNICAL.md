@@ -1075,3 +1075,32 @@ that fixes each one.
 - Settings page's ingestion status table shows the last row count
   per table — a stale timestamp there means rclone/cron is the thing
   to check, not the dashboard.
+
+## NutriTrace (repas en temps réel)
+
+Le service `nutritrace` (`ghcr.io/traceapps/nutritrace:latest`) démarre
+en parallèle de Smart Coach via `docker compose up -d` (port `3001` par
+défaut) et remplace l'attente de l'export quotidien MyFitnessPal →
+Health Connect → Drive :
+
+1. **Créer son compte sur NutriTrace (`http://<serveur>:3001`)** : ouvrir
+   l'interface web (ou l'APK Android officiel `TraceApps/nutritrace`),
+   créer un compte admin puis un second compte si plusieurs membres du
+   foyer utilisent Smart Coach (les webhooks et tokens API exigent le mode
+   multi-utilisateurs). En option, importer votre historique MyFitnessPal
+   dans *Settings → Import*.
+2. **Générer un token API** : dans NutriTrace, *Settings → API Tokens*,
+   créer un token avec le scope `mcp:read`, puis le coller dans Smart
+   Coach (*Réglages → Sources & Sécurité → NutriTrace*) en laissant l'URL à
+   `http://nutritrace:3001` sur le même Docker Compose.
+3. **Brancher le webhook temps réel** : dans NutriTrace (*Settings →
+   Webhooks*, compte admin), créer un webhook avec l'URL interne et le
+   secret générés dans Smart Coach (*Réglages → Sources & Sécurité*), en
+   cochant `meal.logged`, `water.logged`, `body_stat.logged` et
+   `goal.achieved`, puis cliquer sur **Tester & synchroniser**.
+
+Les repas, l'eau et les mesures arrivent alors instantanément (signés
+HMAC-SHA256) dans Smart Coach, et `run_ingest.py` resynchronise les
+3 derniers jours en filet de sécurité (sans aucun double comptage avec
+Health Connect ni les photos de repas `smartcoach-meal-`).
+
