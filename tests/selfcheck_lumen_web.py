@@ -204,6 +204,23 @@ def main() -> None:
     rid = grad["playbook"][0]["id"]
     assert client.post(f"/api/playbook/{rid}/delete", json={}).json()["ok"] is True
 
+    # 10. A session finished offline and sent after midnight counts for
+    # the day it was done; a date out of range falls back to today.
+    yday = (today_d - dt.timedelta(days=1)).isoformat()
+    late = client.post("/seance/done", json={
+        "session_type": "lower_body", "date": yday, "rpe": "right", "logs": []})
+    assert late.status_code == 200 and late.json()["ok"], late.text
+    conn = db.connect()
+    rated = conn.execute(
+        "SELECT local_date FROM session_feedback WHERE user_id = ? AND "
+        "local_date = ?", (uid, yday)).fetchone()
+    assert rated is not None, "offline session filed on the wrong day"
+    client.post("/seance/done", json={
+        "session_type": "lower_body", "date": "2001-01-01", "rpe": "easy", "logs": []})
+    assert conn.execute(
+        "SELECT 1 FROM session_feedback WHERE user_id = ? AND local_date = ?",
+        (uid, today)).fetchone() is not None
+
     print("selfcheck_lumen_web.py: all checks passed")
 
 
