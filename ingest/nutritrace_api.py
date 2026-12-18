@@ -126,6 +126,31 @@ def check_token(
         )
     if resp.status_code == 404:
         return False, "API NutriTrace désactivée (PUBLIC_API_ENABLED=1 manquant)."
+    if resp.status_code >= 500:
+        return True, (
+            f"NutriTrace a répondu HTTP {resp.status_code} lors de la "
+            "vérification ; jeton enregistré quand même."
+        )
+    if resp.status_code >= 400:
+        return False, (
+            f"Réponse inattendue de NutriTrace (HTTP {resp.status_code}) : "
+            "vérifie l'URL."
+        )
+    headers = getattr(resp, "headers", None) or {}
+    ctype = ""
+    if hasattr(headers, "get"):
+        ctype = str(headers.get("content-type") or headers.get("Content-Type") or "")
+    if "text/html" in ctype.lower():
+        return False, (
+            "L'URL NutriTrace renvoie une page HTML au lieu de l'API JSON "
+            "(vérifie l'URL ou le reverse proxy)."
+        )
+    try:
+        payload = resp.json()
+    except ValueError:
+        return False, "Réponse non-JSON de NutriTrace : vérifie l'URL."
+    if not isinstance(payload, dict):
+        return False, "Réponse inattendue de NutriTrace : vérifie l'URL."
     return True, ""
 
 
@@ -286,10 +311,16 @@ def _slot_utc(conn: sqlite3.Connection, user_id: int, date: str, hour: int) -> s
 def _record_ingest(
     conn: sqlite3.Connection, user_id: int, table_name: str, row_count: int,
 ) -> None:
+    """Keep only the latest ingest_runs row per NutriTrace table for a user."""
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    conn.execute(
+        "DELETE FROM ingest_runs WHERE user_id = ? AND table_name = ?",
+        (user_id, table_name),
+    )
     conn.execute(
         "INSERT INTO ingest_runs (user_id, ran_at, table_name, row_count) "
         "VALUES (?, ?, ?, ?)",
-        (user_id, dt.datetime.now(dt.timezone.utc).isoformat(), table_name, row_count),
+        (user_id, now_iso, table_name, row_count),
     )
 
 
@@ -708,6 +739,9 @@ def handle_webhook(
         if has_api_access(conn, user_id):
             try:
                 res = sync_date(conn, user_id, date, session=session)
+                if date == today:
+                    db.set_setting(conn, user_id, LAST_API_SYNC_SETTING, now_iso)
+                    conn.commit()
                 try:
                     import coach_brain
                     coach_brain.record_adaptation(
@@ -900,6 +934,32 @@ if __name__ == "__main__":
     assert check_token("http://nt", good, session=_Answer(200)) == (True, "")
     assert check_token("http://nt", good, session=_Answer(401))[0] is False
     assert check_token("http://nt", good, session=_Answer(404))[0] is False
+    assert check_token("http://nt", good, session=_Answer(400))[0] is False
+    ok_502, why_502 = check_token("http://nt", good, session=_Answer(502))
+    assert ok_502 and "502" in why_502
+
+    class _HtmlResp:
+        status_code = 200
+        headers = {"Content-Type": "text/html; charset=utf-8"}
+        def json(self):
+            return {}
+
+    class _HtmlSess:
+        def get(self, *a, **k):
+            return _HtmlResp()
+
+    class _BadJsonResp:
+        status_code = 200
+        headers = {"Content-Type": "application/json"}
+        def json(self):
+            raise ValueError("not json")
+
+    class _BadJsonSess:
+        def get(self, *a, **k):
+            return _BadJsonResp()
+
+    assert check_token("http://nt", good, session=_HtmlSess())[0] is False
+    assert check_token("http://nt", good, session=_BadJsonSess())[0] is False
 
     class _Down:
         def get(self, *a, **k):
@@ -947,5 +1007,17 @@ if __name__ == "__main__":
     fetched = fetch_and_upsert(c, uid, days=2, session=_StubSession())
     assert fetched["nutrition"] == 4 and fetched["hydration"] == 2 and fetched["weight"] == 1
     assert db.get_setting(c, uid, "nutritrace_last_webhook") != ""
+
+    # Multiple syncs keep a single latest ingest_runs row per NutriTrace table,
+    # and a today webhook records LAST_API_SYNC_SETTING.
+    assert c.execute(
+        "SELECT COUNT(*) FROM ingest_runs WHERE user_id = ? AND table_name = 'nutritrace-nutrition'",
+        (uid,),
+    ).fetchone()[0] == 1
+    db.set_setting(c, uid, LAST_API_SYNC_SETTING, "")
+    c.commit()
+    hw_today = handle_webhook(c, uid, "meal.logged", {}, session=_StubSession())
+    assert hw_today["mode"] == "api_sync"
+    assert db.get_setting(c, uid, LAST_API_SYNC_SETTING) != ""
 
     print("nutritrace_api.py: all self-checks passed")
