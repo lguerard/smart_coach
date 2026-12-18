@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The day's targets, as typed into MyFitnessPal's goals.
+"""The day's targets, as typed into the food-logging app's goals.
 
-MyFitnessPal has no public API, and Health Connect carries meals but no
-goals, so the coach's targets cannot be sent there: they are typed by
-hand. This works out what to type -- grams with Premium, percentages in
-5 % steps with the free version -- and remembers what was last typed,
+Neither MyFitnessPal (no public API) nor NutriTrace (no API to write
+goals) can be sent the coach's targets: they are typed by hand. This
+works out what to type -- grams, or percentages in 5 % steps for an app
+that only takes those (MyFitnessPal's free version) -- and remembers what
+was last typed,
 so the person hears about it when the targets have moved enough to be
 worth typing again (the calorie target follows a 7-day average of the
 watch's expenditure; protein and fat follow the weight).
@@ -85,7 +86,7 @@ def _differs(now: dict, last: Optional[dict]) -> bool:
 
 
 def saved(conn: sqlite3.Connection, user_id: int) -> Optional[dict]:
-    """What the person said they typed into MFP last, or None."""
+    """What the person said they typed into their app last, or None."""
     raw = db.get_setting(conn, user_id, SAVED_KEY)
     try:
         return json.loads(raw) if raw else None
@@ -94,7 +95,7 @@ def saved(conn: sqlite3.Connection, user_id: int) -> Optional[dict]:
 
 
 def mark_typed(conn: sqlite3.Connection, user_id: int, date: str) -> bool:
-    """Remember today's targets as the ones now in MFP."""
+    """Remember today's targets as the ones now in the logging app."""
     now = goal(conn, user_id, date)
     if now is None:
         return False
@@ -106,8 +107,9 @@ def mark_typed(conn: sqlite3.Connection, user_id: int, date: str) -> bool:
 
 
 def drift_line(conn: sqlite3.Connection, user_id: int, date: str) -> str:
-    """One line for a notification when MFP's goal is out of date, once
-    per new target ('' otherwise, and when nothing is logged in MFP)."""
+    """One line for a notification when the logging app's goal is out of
+    date, once per new target ('' otherwise, and when no meal came from
+    the app's diary this week)."""
     now = goal(conn, user_id, date)
     if now is None or not now["stale"] or not logs_food(conn, user_id, date):
         return ""
@@ -117,10 +119,10 @@ def drift_line(conn: sqlite3.Connection, user_id: int, date: str) -> str:
     db.set_setting(conn, user_id, NOTIFIED_KEY, stamp)
     conn.commit()
     split = now["split"]
-    head = ("Ton objectif a bougé : mets à jour MyFitnessPal"
-            if now["saved"] else "Mets l'objectif du coach dans MyFitnessPal")
+    head = ("Ton objectif a bougé : mets-le à jour dans ton appli de suivi"
+            if now["saved"] else "Reporte l'objectif du coach dans ton appli de suivi")
     return (f"{head} : {now['kcal']} kcal, P{now['protein_g']} "
-            f"L{now['fat_g']} G{now['carbs_g']} g (version gratuite : "
+            f"L{now['fat_g']} G{now['carbs_g']} g (en % : "
             f"G{split['carbs_pct']} L{split['fat_pct']} "
             f"P{split['protein_pct']} %). Page Repas.")
 
@@ -169,7 +171,7 @@ if __name__ == "__main__":
         "1, 500, 30)", (uid,))
     conn.commit()
     line = drift_line(conn, uid, date)
-    assert "MyFitnessPal" in line and f"{first['kcal']} kcal" in line, line
+    assert "appli de suivi" in line and f"{first['kcal']} kcal" in line, line
     assert drift_line(conn, uid, date) == ""  # once per target
     # Typed in MFP: up to date, nothing more to say.
     assert mark_typed(conn, uid, date)

@@ -268,24 +268,24 @@ def evening_checkin(
 def _food_diary_lines(
     conn: sqlite3.Connection, user_id: int, today: str,
 ) -> list[str]:
-    """Evening lines for someone who logs meals in MyFitnessPal.
+    """Evening lines for someone who logs meals in a food diary app.
 
     MyFitnessPal hands the diary to Health Connect only when it syncs
     (opening the app does it), and Health Connect's nightly export runs
     at a time Android picks: a dinner logged but never synced before the
     export reaches the coach a day late, and the morning review counts
     the day short. Hence the reminder, unless ``remind_mfp_sync`` is
-    "0"; plus the goal to retype when the coach's targets have moved.
+    "0" -- never with NutriTrace, read live. Either way, the goal to
+    retype in the app when the coach's targets have moved.
     """
     import mfp_goals
     from ingest import nutritrace_api
 
-    if nutritrace_api.is_configured(conn, user_id):
-        return []
     if not mfp_goals.logs_food(conn, user_id, today):
         return []
     lines = []
-    if db.get_setting(conn, user_id, "remind_mfp_sync") != "0":
+    if (not nutritrace_api.is_configured(conn, user_id)
+            and db.get_setting(conn, user_id, "remind_mfp_sync") != "0"):
         lines.append("Après ton dernier repas, ouvre MyFitnessPal une fois : "
                      "il envoie ta journée à Health Connect avant l'export "
                      "de la nuit, sinon le bilan de demain sera incomplet.")
@@ -662,6 +662,18 @@ if __name__ == "__main__" and sys.argv[1:] == ["--selfcheck"]:
     evening_checkin(conn, user, "2026-07-13")
     assert "ouvre MyFitnessPal" not in sent[0][0], sent
     db.set_setting(conn, uid, "remind_mfp_sync", "1")
+    # Meals from NutriTrace (read live): no reminder to open MyFitnessPal,
+    # but the goal to retype in the app still comes when it moved.
+    import mfp_goals
+    db.set_setting(conn, uid, "nutritrace_webhook_secret", "s")
+    real_drift = mfp_goals.drift_line
+    mfp_goals.drift_line = lambda *a: "Ton objectif a bougé : test"
+    try:
+        lines = _food_diary_lines(conn, uid, "2026-07-13")
+    finally:
+        mfp_goals.drift_line = real_drift
+    assert lines == ["Ton objectif a bougé : test"], lines
+    db.set_setting(conn, uid, "nutritrace_webhook_secret", "")
     conn.execute("DELETE FROM nutrition WHERE uuid = 'n1'")
     conn.commit()
 
