@@ -811,6 +811,7 @@ first account ever created is the admin.
 | `COACH_TIME` (07:45) | readiness, tonight's session, calendar, coaching message |
 | `CHECKIN_AFTERNOON_TIME` (16:00) | afternoon check-in — silent unless you are falling behind |
 | `CHECKIN_EVENING_TIME` (21:00) | evening check-in, same rule |
+| every 5 min | medication reminders (silent unless one is due); today's NutriTrace diary read again |
 
 All five are `HH:MM` in `TZ`, set in `.env`; the defaults above apply
 when they're unset. **`INGEST_TIME` has to fall after you actually get
@@ -1136,8 +1137,11 @@ Health Connect → Drive :
    cochant `meal.logged`, `water.logged`, `body_stat.logged` et
    `goal.achieved`, puis cliquer sur **Tester & synchroniser**.
 
-Les repas, l'eau et les mesures arrivent alors instantanément (signés
-HMAC-SHA256) dans Smart Coach, et `run_ingest.py` resynchronise les
+Les repas, l'eau et les mesures ajoutés arrivent alors instantanément
+(signés HMAC-SHA256) dans Smart Coach. NutriTrace n'envoie rien quand un
+aliment est modifié ou supprimé : la journée est donc relue à l'ouverture
+de l'accueil ou de Repas (au plus toutes les 30 s) et toutes les 5 min
+(`run_nutritrace.py`), et `run_ingest.py` resynchronise les
 3 derniers jours en filet de sécurité (sans aucun double comptage avec
 Health Connect ni les photos de repas `smartcoach-meal-`).
 

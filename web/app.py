@@ -1454,6 +1454,8 @@ def home(request: Request) -> HTMLResponse:
     conn = get_conn()
     user_id = current_user_id(request)
     date = today_str(conn, user_id)
+    # Edits and deletions in NutriTrace send no webhook: read the day again.
+    nutritrace_api.sync_today_if_stale(conn, user_id, max_age_sec=30)
     entry = latest_coach_entry(conn, user_id, date)
 
     day_template = missed_sessions.day_template(conn, user_id, date)
@@ -4028,6 +4030,7 @@ def meals_page(request: Request) -> HTMLResponse:
     conn = get_conn()
     user_id = current_user_id(request)
     date = today_str(conn, user_id)
+    nutritrace_api.sync_today_if_stale(conn, user_id, max_age_sec=30)
     # MyFitnessPal may have sent the meal since: counted once.
     meals.match_logged(conn, user_id, date)
     return templates.TemplateResponse(

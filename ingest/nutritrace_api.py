@@ -56,6 +56,8 @@ _KJ_PER_KCAL = 4.184
 TOKEN_RE = re.compile(r"nt_pat_[A-Za-z0-9_-]{43}")
 # Why the last API call was refused ("" once one succeeds), for Settings.
 API_ERROR_SETTING = "nutritrace_api_error"
+# When sync_today_if_stale last tried (UTC ISO), to pace its re-reads.
+LAST_API_SYNC_SETTING = "nutritrace_last_api_sync"
 
 
 def _to_num(value: Any) -> Optional[float]:
@@ -457,6 +459,7 @@ def sync_date(
     base_url: Optional[str] = None,
     token: Optional[str] = None,
     session: Any = None,
+    timeout: float = HTTP_TIMEOUT_SEC,
 ) -> dict[str, Any]:
     """Pull one day's diary items and totals from NutriTrace and store them."""
     dt.date.fromisoformat(date)
@@ -469,14 +472,14 @@ def sync_date(
     headers = {"Authorization": f"Bearer {tok}", "Accept": "application/json"}
 
     r_diary = client.get(
-        f"{url}/api/v1/diary/{date}", headers=headers, timeout=HTTP_TIMEOUT_SEC,
+        f"{url}/api/v1/diary/{date}", headers=headers, timeout=timeout,
     )
     _note_api_result(conn, user_id, r_diary)
     r_diary.raise_for_status()
     diary_payload = r_diary.json() or {}
 
     r_totals = client.get(
-        f"{url}/api/v1/diary/{date}/totals", headers=headers, timeout=HTTP_TIMEOUT_SEC,
+        f"{url}/api/v1/diary/{date}/totals", headers=headers, timeout=timeout,
     )
     r_totals.raise_for_status()
     totals_payload = r_totals.json() or {}
@@ -498,6 +501,49 @@ def sync_date(
         "water_ml": water_ml or 0,
         "totals": totals_payload.get("totals") or {},
     }
+
+
+def sync_today_if_stale(
+    conn: sqlite3.Connection,
+    user_id: int,
+    *,
+    max_age_sec: float = 60,
+    timeout: float = 3,
+    session: Any = None,
+    now: Optional[dt.datetime] = None,
+) -> str:
+    """Read today's diary again unless it was read under ``max_age_sec`` ago.
+
+    NutriTrace's webhooks only announce additions: an item edited or
+    deleted reaches Smart Coach at the next read. Opening a page and the
+    5-minute cron (run_nutritrace.py) read it, so the figures follow
+    NutriTrace without the Sync button. Never raises: a page must still
+    render with NutriTrace down.
+
+    Returns:
+        str: ``synced``, ``fresh`` (read recently), ``off`` (no API
+        token) or ``failed: ...``.
+    """
+    if not has_api_access(conn, user_id):
+        return "off"
+    now = now or dt.datetime.now(dt.timezone.utc)
+    last = db.get_setting(conn, user_id, LAST_API_SYNC_SETTING) or ""
+    try:
+        age = (now - dt.datetime.fromisoformat(last)).total_seconds()
+        if 0 <= age < max_age_sec:
+            return "fresh"
+    except ValueError:
+        pass
+    today = now.astimezone(metrics.local_tz(conn, user_id)).date().isoformat()
+    # Paced on attempts, not successes: NutriTrace down must not cost
+    # every page load a timeout.
+    db.set_setting(conn, user_id, LAST_API_SYNC_SETTING, now.isoformat())
+    conn.commit()
+    try:
+        sync_date(conn, user_id, today, session=session, timeout=timeout)
+    except Exception as error:  # noqa: BLE001 -- the page renders anyway
+        return f"failed: {error}"[:200]
+    return "synced"
 
 
 def sync_body_composition(
@@ -876,6 +922,26 @@ if __name__ == "__main__":
     hw_api = handle_webhook(c, uid, "meal.logged", {"date": "2026-12-17"}, session=_StubSession())
     assert hw_api["mode"] == "api_sync" and hw_api["nutrition_rows"] == 2 and hw_api["water_rows"] == 1
     assert db.get_setting(c, uid, API_ERROR_SETTING) == ""  # works again
+
+    # Today re-read on page load / cron, paced.
+    t0 = dt.datetime(2026, 12, 17, 12, 0, tzinfo=dt.timezone.utc)
+    db.set_setting(c, uid, LAST_API_SYNC_SETTING, "")
+    calls = []
+
+    class _Counting(_StubSession):
+        def get(self, url, **kw):
+            calls.append(url)
+            return super().get(url, **kw)
+
+    assert sync_today_if_stale(c, uid, session=_Counting(), now=t0) == "synced"
+    assert sync_today_if_stale(c, uid, session=_Counting(),
+                               now=t0 + dt.timedelta(seconds=30)) == "fresh"
+    assert len(calls) == 2  # diary + totals, once
+    assert sync_today_if_stale(c, uid, session=_Down(),
+                               now=t0 + dt.timedelta(minutes=5)).startswith("failed")
+    assert sync_today_if_stale(c, uid, session=_Down(),
+                               now=t0 + dt.timedelta(minutes=5, seconds=10)) == "fresh"
+    assert sync_today_if_stale(c, uid + 99) == "off"
     assert c.execute("SELECT SUM(calories) FROM nutrition WHERE user_id = ? AND local_date = '2026-12-17'", (uid,)).fetchone()[0] == 1400.0
 
     fetched = fetch_and_upsert(c, uid, days=2, session=_StubSession())
