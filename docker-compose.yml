@@ -32,6 +32,7 @@ services:
     env_file: .env
     environment:
       TZ: ${TZ:-Europe/Paris}
+      NUTRITRACE_URL: ${NUTRITRACE_URL:-http://nutritrace:3001}
     # The coach chat needs to reach Ollama (ASSISTANT_OLLAMA_URL). If it
     # lives in another compose project, join its network from a
     # docker-compose.override.yml -- docs/TECHNICAL.md "Assistant chat".
@@ -82,9 +83,29 @@ services:
     env_file: .env
     environment:
       TZ: ${TZ:-Europe/Paris}
+      NUTRITRACE_URL: ${NUTRITRACE_URL:-http://nutritrace:3001}
     volumes:
       - ./data/db:/app/data/db
       - ./data/inbox:/app/data/inbox
       - ./data/garmin-tokens:/app/data/garmin-tokens
       - ./data/rclone:/root/.config/rclone
       - ./data/gcal-config:/root/.config/smart_coach
+
+  nutritrace:
+    image: ghcr.io/traceapps/nutritrace:latest
+    container_name: smart_coach-nutritrace
+    restart: unless-stopped
+    ports:
+      - "${NUTRITRACE_BIND:-3001}:3001"
+    volumes:
+      - ./data/nutritrace/db:/data/db
+      - ./data/nutritrace/uploads:/data/uploads
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      DB_PATH: /data/db/nutritrace.db
+      UPLOADS_PATH: /data/uploads
+      JWT_SECRET: ${NUTRITRACE_JWT_SECRET:-${SESSION_SECRET}}
+      INSECURE_COOKIES: ${NUTRITRACE_INSECURE_COOKIES:-1}
+      PUBLIC_API_ENABLED: "1"
+      WEBHOOKS_ENABLED: "1"
+      ALLOW_PRIVATE_WEBHOOK_URLS: "1"

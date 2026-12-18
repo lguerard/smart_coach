@@ -82,6 +82,12 @@ def clean(key: str, raw: str) -> tuple[Optional[str], Optional[str]]:
             return dt.date.fromisoformat(raw).isoformat(), None
         except ValueError:
             return None, f"Date de fin de maladie « {raw} » illisible (AAAA-MM-JJ), ancienne gardée."
+    if key == "nutritrace_url":
+        if not raw:
+            return "", None
+        if any(c.isspace() for c in raw) or not (raw.startswith("http://") or raw.startswith("https://")):
+            return None, f"URL NutriTrace « {raw} » invalide (http:// ou https:// attendu), ancienne gardée."
+        return raw.rstrip("/"), None
     return raw, None
 
 
@@ -115,6 +121,9 @@ if __name__ == "__main__":
     assert clean("language", "FR") == ("fr", None) and clean("language", "de")[0] is None
     assert clean("sick_until", "2026-12-01") == ("2026-12-01", None)
     assert clean("sick_until", "2026-02-30")[0] is None
+    assert clean("nutritrace_url", "http://nutritrace:3001/") == ("http://nutritrace:3001", None)
+    assert clean("nutritrace_url", "ftp://bad")[0] is None
+    assert clean("nutritrace_url", "") == ("", None)
     assert clean("city", " Lyon ") == ("Lyon", None)  # free text passes
     note = clean("weekly_weight_change_kg", "abc")[1]
     assert "Rythme visé" in note and "abc" in note

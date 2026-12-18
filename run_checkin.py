@@ -278,7 +278,10 @@ def _food_diary_lines(
     "0"; plus the goal to retype when the coach's targets have moved.
     """
     import mfp_goals
+    from ingest import nutritrace_api
 
+    if nutritrace_api.is_configured(conn, user_id):
+        return []
     if not mfp_goals.logs_food(conn, user_id, today):
         return []
     lines = []

@@ -453,6 +453,99 @@
   </div>
   {% endif %}
 
+  <div class="card p-5 space-y-4" id="nutritrace">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div>
+        <h2 class="card-title">{{ icon('sparkles', 16) }} NutriTrace · Repas en temps réel</h2>
+        <p class="text-xs mt-0.5" style="color: var(--muted);">
+          Remplace la synchro Health Connect / MyFitnessPal (1×/j) par des webhooks instantanés à chaque repas, verre d'eau ou pesée.
+        </p>
+      </div>
+      {% if nt_configured %}
+      <span class="badge shrink-0" style="--badge: var(--good);">{{ icon('check', 12) }} Actif</span>
+      {% else %}
+      <span class="badge shrink-0" style="--badge: var(--muted);">Non configuré</span>
+      {% endif %}
+    </div>
+
+    <div class="sc-tile p-3 text-xs space-y-1.5" style="color: var(--text-secondary);">
+      <p class="font-medium" style="color: var(--text);">Mise en place en 3 étapes (1 minute) :</p>
+      <ol class="list-decimal list-inside space-y-1">
+        <li>Démarre NutriTrace (<code class="num">docker compose up -d</code>) et ouvre son interface (port <code class="num">3001</code>).</li>
+        <li>Dans NutriTrace → <em>Settings → API Tokens</em>, crée un jeton (<code class="num">mcp:read</code>) et colle-le ci-dessous ; clique <strong>Enregistrer</strong>.</li>
+        <li>Dans NutriTrace → <em>Settings → Webhooks</em>, ajoute l'URL webhook + le secret ci-dessous (coche <code class="num">meal.logged</code>, <code class="num">water.logged</code>, <code class="num">body_stat.logged</code>).</li>
+      </ol>
+    </div>
+
+    <div class="grid sm:grid-cols-2 gap-3 text-xs">
+      <div class="sc-tile p-3 space-y-1.5">
+        <span class="font-medium block">URL webhook (réseau Docker Compose)</span>
+        <div class="flex items-center gap-1.5">
+          <input id="ntWebhookDocker" type="text" readonly value="{{ nt_webhook_docker }}"
+            class="w-full rounded-lg border px-2.5 py-1.5 text-xs num" style="border-color: var(--border); background: var(--surface);">
+          <button type="button" class="btn btn-sm shrink-0" data-copy-target="ntWebhookDocker">{{ icon('copy', 12) }} Copier</button>
+        </div>
+        <p style="color: var(--muted);">Si NutriTrace est hors Docker, utilise : <code class="num break-all">{{ nt_webhook_public }}</code></p>
+      </div>
+
+      <div class="sc-tile p-3 space-y-1.5">
+        <span class="font-medium block">Secret webhook HMAC-SHA256</span>
+        <div class="flex items-center gap-1.5">
+          <input id="ntWebhookSecretDisplay" type="text" readonly value="{{ nt_secret or 'Clique sur Générer ci-dessous' }}"
+            class="w-full rounded-lg border px-2.5 py-1.5 text-xs num" style="border-color: var(--border); background: var(--surface);">
+          {% if nt_secret %}
+          <button type="button" class="btn btn-sm shrink-0" data-copy-target="ntWebhookSecretDisplay">{{ icon('copy', 12) }} Copier</button>
+          {% endif %}
+        </div>
+        {% if nt_last_wh %}
+        <p style="color: var(--good);">Dernier webhook reçu : <span class="num">{{ nt_last_wh[:19].replace('T', ' ') }} UTC</span></p>
+        {% else %}
+        <p style="color: var(--muted);">Aucun webhook reçu pour l'instant.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <form method="post" action="/settings/nutritrace" class="space-y-3">
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block text-sm">URL NutriTrace (optionnel si Compose)
+          <input type="url" name="nutritrace_url" value="{{ nt_url }}"
+            placeholder="{{ nt_env_url or 'http://nutritrace:3001' }}"
+            class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+          <span class="text-xs block mt-0.5" style="color: var(--muted);">Effective : <code class="num">{{ nt_effective_url or '—' }}</code></span>
+        </label>
+        <div class="space-y-1">
+          <label class="block text-sm">Jeton API NutriTrace (<code class="text-xs">mcp:read</code>)
+            <input type="password" name="nutritrace_api_token" autocomplete="off"
+              placeholder="{{ 'nt_pat_… (déjà enregistré — laisser vide pour conserver)' if nt_token_set else 'nt_pat_…' }}"
+              class="mt-1 w-full rounded-xl border px-3 py-2 text-sm num" style="border-color: var(--border);">
+          </label>
+          {% if nt_token_set %}
+          <label class="inline-flex items-center gap-1.5 text-xs cursor-pointer" style="color: var(--muted);">
+            <input type="checkbox" name="clear_token" value="1"> Effacer le jeton enregistré
+          </label>
+          {% endif %}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="submit" name="action" value="save" class="btn btn-primary btn-sm">{{ icon('check', 13) }} Enregistrer</button>
+        <button type="submit" name="action" value="generate_secret" class="btn btn-sm">{{ icon('key', 13) }} {{ 'Régénérer le secret' if nt_secret else 'Générer un secret' }}</button>
+      </div>
+    </form>
+
+    {% if nt_token_set and nt_effective_url %}
+    <div class="flex flex-wrap items-center gap-2 pt-1 border-t" style="border-color: var(--border);">
+      <form method="post" action="/settings/nutritrace/sync">
+        <input type="hidden" name="days" value="7">
+        <button type="submit" class="btn btn-sm">{{ icon('refresh', 13) }} Tester &amp; synchroniser (7 j)</button>
+      </form>
+      <form method="post" action="/settings/nutritrace/sync">
+        <input type="hidden" name="days" value="30">
+        <button type="submit" class="btn btn-sm">{{ icon('database', 13) }} Importer 30 j</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+
   <div class="card p-5">
     <h2 class="card-title mb-1">{{ icon('key', 16) }} Passkeys (WebAuthn)</h2>
     <p class="text-xs mb-3" style="color: var(--muted);">
@@ -595,5 +688,30 @@
       msg.style.color = "var(--muted)"; msg.classList.remove("hidden");
     }
   });
+
+  // NutriTrace copy buttons + #nutritrace / ?tab=security deep-link
+  document.querySelectorAll("[data-copy-target]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = document.getElementById(btn.dataset.copyTarget);
+      if (!el) return;
+      const orig = btn.innerHTML;
+      try {
+        await navigator.clipboard.writeText(el.value || el.textContent || "");
+        btn.textContent = "Copié ✓";
+        setTimeout(() => { btn.innerHTML = orig; }, 1600);
+      } catch (e) {
+        if (el.select) el.select();
+      }
+    });
+  });
+
+  if (
+    location.hash === "#nutritrace"
+    || location.hash === "#security"
+    || new URLSearchParams(location.search).get("tab") === "security"
+  ) {
+    const secBtn = document.querySelector('[data-stab="security"]');
+    if (secBtn) secBtn.click();
+  }
 </script>
 {% endblock %}

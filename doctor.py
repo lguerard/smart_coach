@@ -308,22 +308,94 @@ def name_of(remote: str) -> str:
     return remote.split(":", 1)[0]
 
 
+def check_nutritrace(
+    conn: sqlite3.Connection, skip_network: bool = False,
+) -> None:
+    """Check NutriTrace webhook readiness, freshness, and optional API reachability."""
+    from ingest import nutritrace_api
+    import metrics
+    import requests
+
+    users = conn.execute("SELECT id, username FROM users").fetchall()
+    configured = [
+        u for u in users if nutritrace_api.is_configured(conn, u["id"])
+    ]
+    if not configured:
+        env_url = os.environ.get("NUTRITRACE_URL", "").strip()
+        detail = (
+            f"non configure par compte (NUTRITRACE_URL={env_url})"
+            if env_url else "non configure (optionnel — Reglages)"
+        )
+        check("NutriTrace", OK, detail)
+        return
+
+    for user in configured:
+        uid = user["id"]
+        label = f"NutriTrace ({user['username']})"
+        url = nutritrace_api.effective_url(conn, uid)
+        has_api = nutritrace_api.has_api_access(conn, uid)
+        has_secret = bool(
+            (db.get_setting(conn, uid, "nutritrace_webhook_secret") or "").strip()
+        )
+        last_wh = (db.get_setting(conn, uid, "nutritrace_last_webhook") or "").strip()
+        wh_age = ""
+        if last_wh:
+            try:
+                wh_age = f"webhook il y a {_age_hours(last_wh):.1f} h"
+            except ValueError:
+                wh_age = "webhook recu"
+
+        if has_api and not skip_network:
+            today = dt.datetime.now(metrics.local_tz(conn, uid)).date().isoformat()
+            tok = nutritrace_api.api_token(conn, uid)
+            try:
+                resp = requests.get(
+                    f"{url}/api/v1/diary/{today}/totals",
+                    headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+                    timeout=5,
+                )
+                if resp.status_code == 200:
+                    check(label, OK, f"{url} ({wh_age or 'API OK'})")
+                elif resp.status_code in (401, 403):
+                    check(label, FAIL, f"token API refuse ({resp.status_code}) sur {url}")
+                else:
+                    check(label, WARN, f"HTTP {resp.status_code} sur {url}")
+            except requests.RequestException as exc:
+                check(label, FAIL, f"{url} injoignable ({exc.__class__.__name__})")
+        else:
+            parts = []
+            if has_api:
+                parts.append(f"API {url}")
+            if has_secret:
+                parts.append(wh_age or "webhook pret")
+            check(label, OK, ", ".join(parts) or "configure")
+
+
 def check_rclone_remote_setting(conn: sqlite3.Connection) -> None:
     """Per-user rclone_remote -- run_ingest.py silently skips the whole
     Health Connect import (steps/nutrition/hydration/weight) for any
     account where this is unset, with no dashboard-visible sign of it.
     """
+    from ingest import nutritrace_api
+
     conf = Path.home() / ".config/rclone/rclone.conf"
     known = conf.read_text() if conf.exists() else ""
     for user in conn.execute("SELECT id, username FROM users"):
         name = f"Remote rclone ({user['username']})"
         remote = db.get_setting(conn, user["id"], "rclone_remote")
         if not remote:
-            check(
-                name, FAIL,
-                "non configure — Reglages > Remote rclone, sinon pas/"
-                "nutrition/hydratation/poids restent vides",
-            )
+            if nutritrace_api.is_configured(conn, user["id"]):
+                check(
+                    name, WARN,
+                    "non configure (optionnel avec NutriTrace — pas/sommeil "
+                    "Health Connect uniquement)",
+                )
+            else:
+                check(
+                    name, FAIL,
+                    "non configure — Reglages > Remote rclone, sinon pas/"
+                    "nutrition/hydratation/poids restent vides",
+                )
         elif ":" not in remote:
             # Without a colon rclone treats it as a local path and
             # fails with "directory not found", which points nowhere
@@ -379,6 +451,7 @@ def run_all_checks(skip_network: bool = False) -> list[dict]:
         conn = check_database()
         if conn is not None:
             check_ingestion(conn)
+            check_nutritrace(conn, skip_network=skip_network)
             check_garmin_tokens(conn)
             if not skip_network:
                 check_calendar(conn)
@@ -402,6 +475,7 @@ def main() -> int:
     conn = check_database()
     if conn is not None:
         check_ingestion(conn)
+        check_nutritrace(conn)
         check_garmin_tokens(conn)
         check_calendar(conn)
         check_rclone_remote_setting(conn)

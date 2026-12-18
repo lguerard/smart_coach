@@ -317,6 +317,7 @@ GARMIN_UUID_PREFIX = "garmin-"
 # Rows smart_coach writes itself (a meal estimated from a photo,
 # meals.py): not Health Connect's either, so never reconciled away.
 APP_UUID_PREFIX = "smartcoach-"
+NUTRITRACE_UUID_PREFIX = "nutritrace-"
 
 
 def _reconcile(
@@ -383,6 +384,7 @@ def _reconcile(
         f"AND local_date BETWEEN ? AND ? "
         f"AND uuid NOT LIKE '{GARMIN_UUID_PREFIX}%' "
         f"AND uuid NOT LIKE '{APP_UUID_PREFIX}%' "
+        f"AND uuid NOT LIKE '{NUTRITRACE_UUID_PREFIX}%' "
         f"AND uuid NOT IN (SELECT uuid FROM _exported_uuids)",
         (user_id, first, last),
     )
@@ -618,6 +620,14 @@ def _parse_nutrition(
     kept, rejected = _dedupe_by_priority(
         rows, _priority_order(hc, CATEGORY_NUTRITION),
     )
+    nt_dates = {
+        r["local_date"]
+        for r in conn.execute(
+            "SELECT DISTINCT local_date FROM nutrition "
+            "WHERE user_id = ? AND uuid LIKE ?",
+            (user_id, f"{NUTRITRACE_UUID_PREFIX}%"),
+        )
+    }
     data = [
         (
             uuid.hex(), _iso_utc(start_ms), _iso_utc(end_ms),
@@ -627,6 +637,7 @@ def _parse_nutrition(
         )
         for _, start_ms, end_ms, uuid, offset, meal_type, energy, protein,
         carbs, fat in kept
+        if _local_date(start_ms, offset) not in nt_dates
     ]
     _purge(conn, user_id, "nutrition", rejected)
     count = _upsert(
@@ -656,11 +667,15 @@ def dedupe_nutrition(conn: sqlite3.Connection, user_id: int) -> int:
         int: Rows deleted.
     """
     deleted = conn.execute(
-        "DELETE FROM nutrition WHERE user_id = ? AND uuid NOT LIKE ? AND "
+        "DELETE FROM nutrition WHERE user_id = ? AND uuid NOT LIKE ? "
+        "AND uuid NOT LIKE ? AND "
         "rowid NOT IN (SELECT MAX(rowid) FROM nutrition WHERE user_id = ? "
-        "AND uuid NOT LIKE ? GROUP BY local_date, meal_type, start_utc, "
-        "end_utc)",
-        (user_id, APP_UUID_PREFIX + "%", user_id, APP_UUID_PREFIX + "%"),
+        "AND uuid NOT LIKE ? AND uuid NOT LIKE ? "
+        "GROUP BY local_date, meal_type, start_utc, end_utc)",
+        (
+            user_id, APP_UUID_PREFIX + "%", NUTRITRACE_UUID_PREFIX + "%",
+            user_id, APP_UUID_PREFIX + "%", NUTRITRACE_UUID_PREFIX + "%",
+        ),
     ).rowcount
     conn.commit()
     return deleted
@@ -1238,17 +1253,26 @@ if __name__ == "__main__":
             "VALUES ('garmin-weight-1', ?, '2023-11-14T22:13:20+00:00', "
             "'2023-11-14', 88.7)", (regen_uid,),
         )
-        # A meal estimated from a photo, on a day the export covers.
+        # A meal estimated from a photo, and one from NutriTrace, on a day the export covers.
         regen_conn.execute(
             "INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, "
             "local_date, calories) VALUES ('smartcoach-meal-1', ?, ?, ?, ?, 700)",
             (regen_uid, f"{exported_day}T12:00:00+00:00",
              f"{exported_day}T12:30:00+00:00", exported_day),
         )
+        regen_conn.execute(
+            "INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, "
+            "local_date, calories) VALUES ('nutritrace-meal-1', ?, ?, ?, ?, 550)",
+            (regen_uid, f"{exported_day}T19:00:00+00:00",
+             f"{exported_day}T19:30:00+00:00", exported_day),
+        )
         regen_conn.commit()
         parse_and_upsert(second, regen_conn, regen_uid)
         assert regen_conn.execute(
             "SELECT COUNT(*) AS n FROM nutrition WHERE uuid = 'smartcoach-meal-1'",
+        ).fetchone()["n"] == 1
+        assert regen_conn.execute(
+            "SELECT COUNT(*) AS n FROM nutrition WHERE uuid = 'nutritrace-meal-1'",
         ).fetchone()["n"] == 1
         assert regen_conn.execute(
             "SELECT COUNT(*) AS n FROM nutrition WHERE user_id = ? AND "
