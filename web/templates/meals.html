@@ -33,6 +33,29 @@
   </div>
 </section>
 
+{% if brain is defined and brain %}
+{% set bf = brain.get('fuel', {}) %}
+<section class="lm-plane p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+  <div class="flex flex-wrap items-center gap-3">
+    <span class="sc-badge num" style="background: var(--cobalt-soft); color: var(--cobalt);">
+      Cible du jour : {{ bf.get('kcal_goal', 2200) }} kcal · {{ bf.get('prot_goal', 140) }} g prot.
+    </span>
+    <span class="num" style="color: var(--text-secondary);">
+      Noté : <strong>{{ bf.get('kcal_logged', 0) }} kcal</strong> · <strong>{{ bf.get('prot_logged', 0) }} g</strong>
+    </span>
+    {% if tdee is defined and tdee and tdee.get('true_tdee_kcal') %}
+    <span class="num" style="color: var(--{{ 'jade' if not tdee.get('locked') else 'muted' }});">
+      True TDEE : {{ tdee.true_tdee_kcal }} kcal ({{ tdee.confidence_pct }} %)
+    </span>
+    {% endif %}
+  </div>
+  <div class="flex items-center gap-2">
+    <a href="/progress#true-tdee" class="lm-pill-btn text-xs">Métabolisme &amp; Poids</a>
+    <a href="/body" class="lm-pill-btn text-xs">Corps</a>
+  </div>
+</section>
+{% endif %}
+
 <div class="sc-grid-7-5">
   <!-- Left 7 cols: Photo Upload + Recent Meal Estimates Feed -->
   <div class="space-y-5">

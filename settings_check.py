@@ -88,6 +88,26 @@ def clean(key: str, raw: str) -> tuple[Optional[str], Optional[str]]:
         if any(c.isspace() for c in raw) or not (raw.startswith("http://") or raw.startswith("https://")):
             return None, f"URL NutriTrace « {raw} » invalide (http:// ou https:// attendu), ancienne gardée."
         return raw.rstrip("/"), None
+    if key == "periodization_phase":
+        val = raw.lower()
+        if val in ("cut", "recomp", "bulk", "deload", "maint"):
+            return val, None
+        return None, f"Phase « {raw} » inconnue, ancienne gardée."
+    if key == "tz_shift_preset":
+        val = raw.lower()
+        if val in ("home", "east3", "west6"):
+            return val, None
+        return None, f"Préset horaire « {raw} » inconnu, ancien gardé."
+    if key == "desk_hours_default":
+        v = _number(raw)
+        if v is None or not 0 <= v <= 16:
+            return None, f"Heures assises « {raw} » invalides (0 à 16 h), ancienne gardée."
+        return str(round(v)), None
+    if key == "tdee_manual_offset_kcal":
+        v = _number(raw)
+        if v is None or not -400 <= v <= 400:
+            return None, f"Ajustement TDEE « {raw} » refusé (-400 à +400 kcal), ancien gardé."
+        return str(round(v)), None
     return raw, None
 
 
@@ -124,6 +144,14 @@ if __name__ == "__main__":
     assert clean("nutritrace_url", "http://nutritrace:3001/") == ("http://nutritrace:3001", None)
     assert clean("nutritrace_url", "ftp://bad")[0] is None
     assert clean("nutritrace_url", "") == ("", None)
+    assert clean("periodization_phase", "RECOMP") == ("recomp", None)
+    assert clean("periodization_phase", "nope")[0] is None
+    assert clean("tz_shift_preset", "east3") == ("east3", None)
+    assert clean("tz_shift_preset", "mars")[0] is None
+    assert clean("desk_hours_default", "8") == ("8", None)
+    assert clean("desk_hours_default", "25")[0] is None
+    assert clean("tdee_manual_offset_kcal", "-60") == ("-60", None)
+    assert clean("tdee_manual_offset_kcal", "900")[0] is None
     assert clean("city", " Lyon ") == ("Lyon", None)  # free text passes
     note = clean("weekly_weight_change_kg", "abc")[1]
     assert "Rythme visé" in note and "abc" in note

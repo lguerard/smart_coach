@@ -4,50 +4,65 @@
 
 {% macro duration(m) %}{{ (m // 60) }} h {{ '%02d' % (m % 60) }}{% endmacro %}
 
-<section class="card p-5">
-  <h1 class="card-title text-base">{{ icon('moon', 18) }} Mon sommeil · {{ report.count }} nuit{{ 's' if report.count > 1 }} (14 derniers jours)</h1>
-  <p class="text-xs mt-1" style="color: var(--text-secondary);">
-    Estimé à partir de ton pouls nocturne et des phases montre (la montre surestime souvent les périodes calmes allongées).
-  </p>
+<section class="lm-plane p-5 sm:p-6">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="card-title text-base">{{ icon('moon', 18) }} Sommeil &amp; Horloge Circadienne · {{ report.count }} nuit{{ 's' if report.count > 1 }} (14 j)</h1>
+      <p class="text-xs mt-1" style="color: var(--text-secondary);">
+        Hypnogramme consolidé, micro-réveils au pouls nocturne, clairance caféine et repères de lumière.
+      </p>
+    </div>
+    {% if brain is defined and brain %}
+    {% set bc = brain.get('caffeine', {}) %}
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <span class="sc-badge num" style="background: var(--azure-soft); color: var(--azure);">
+        Sas écrans : {{ bc.get('wind_down', '22:35') }}
+      </span>
+      <span class="sc-badge num" style="background: var(--{{ 'warning' if bc.get('late_coffee') else 'well' }}{{ '-soft' if bc.get('late_coffee') else '' }}); color: var(--{{ 'warning' if bc.get('late_coffee') else 'text-secondary' }});">
+        Caféine coucher : {{ bc.get('caffeine_at_bed_mg', 0) }} mg ({{ bc.get('latency_delta', 'Normal') }})
+      </span>
+    </div>
+    {% endif %}
+  </div>
 </section>
 
 {% if not report.count %}
-<div class="card p-6 text-sm text-center" style="color: var(--muted);">
+<div class="lm-plane p-6 text-sm text-center" style="color: var(--muted);">
   Pas encore de nuit enregistrée sur les deux dernières semaines.
 </div>
 {% else %}
 <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-  <div class="card p-4 has-pop" tabindex="0" style="--metric-color: var({{ '--critical' if report.sleep_min < 360 else '--warning' if report.sleep_min < 420 else '--good' }}); cursor: help;">
+  <div class="lm-plane p-4 has-pop" tabindex="0" style="--metric-color: var({{ '--critical' if report.sleep_min < 360 else '--warning' if report.sleep_min < 420 else '--good' }}); cursor: help;">
     <p class="caption">Sommeil estimé</p>
     <p class="metric-value">{{ duration(report.sleep_min) }}</p>
     <p class="text-xs" style="color: var(--muted);">cible 7 h–9 h</p>
     {{ sparkline(report.nights | reverse | map(attribute='sleep_min') | list) }}
     <div class="pop left" role="tooltip">Temps au lit moins réveils repérés au pouls.</div>
   </div>
-  <div class="card p-4 has-pop" tabindex="0" style="--metric-color: var(--muted); cursor: help;">
+  <div class="lm-plane p-4 has-pop" tabindex="0" style="--metric-color: var(--muted); cursor: help;">
     <div class="pop" role="tooltip">Sommeil déclaré par la montre ({% if report.in_bed_min %}{{ duration(report.in_bed_min) }} au lit{% endif %}).</div>
     <p class="caption">Selon la montre</p>
     <p class="metric-value">{{ duration(report.watch_sleep_min) }}</p>
     <p class="text-xs" style="color: var(--muted);">{{ duration(report.in_bed_min) }} au lit</p>
   </div>
-  <div class="card p-4 has-pop" tabindex="0" style="--metric-color: var(--orange); cursor: help;">
+  <div class="lm-plane p-4 has-pop" tabindex="0" style="--metric-color: var(--coral); cursor: help;">
     <div class="pop" role="tooltip">Pics de pouls ≥ +10 bpm nocturnes.</div>
     <p class="caption">Réveils probables</p>
     <p class="metric-value">{{ ('%g' % report.wakes_per_night).replace('.', ',') if report.wakes_per_night is not none else '–' }}</p>
     <p class="text-xs" style="color: var(--muted);">par nuit</p>
     {% if report.wakes_per_night is not none %}{{ sparkline(report.nights | reverse | map(attribute='wakes') | map('length') | list) }}{% endif %}
   </div>
-  <div class="card p-4" style="--metric-color: var(--blue);">
+  <div class="lm-plane p-4" style="--metric-color: var(--azure);">
     <p class="caption">Coucher médian</p>
     <p class="metric-value">{{ report.bed.median }}</p>
     <p class="text-xs" style="color: var(--muted);">{{ report.bed.earliest }}–{{ report.bed.latest }}</p>
   </div>
-  <div class="card p-4" style="--metric-color: var(--blue);">
+  <div class="lm-plane p-4" style="--metric-color: var(--azure);">
     <p class="caption">Lever médian</p>
     <p class="metric-value">{{ report.wake.median }}</p>
     <p class="text-xs" style="color: var(--muted);">en médiane</p>
   </div>
-  <div class="card p-4 has-pop" tabindex="0" style="--metric-color: var({{ '--critical' if report.debt_min >= 420 else '--warning' if report.debt_min > 0 else '--good' }}); cursor: help;">
+  <div class="lm-plane p-4 has-pop" tabindex="0" style="--metric-color: var({{ '--critical' if report.debt_min >= 420 else '--warning' if report.debt_min > 0 else '--good' }}); cursor: help;">
     <div class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">Dette accumulée sur 7 nuits vs base 7 h 30/nuit.</div>
     <p class="caption">Manque (7 nuits)</p>
     <p class="metric-value">{{ duration(report.debt_min) }}</p>
@@ -55,55 +70,114 @@
   </div>
 </div>
 
+<!-- LUMEN CINEMA HYPNOGRAM + HR SPLINE SCRUBBER -->
+<section class="lm-plane p-5 sm:p-6 space-y-3" id="cinema-hypno">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <p class="caption">Cinéma Nocturne &amp; Courbe Cardiaque</p>
+      <h2 class="text-base font-semibold mt-0.5" id="cinema-title">Dernière nuit</h2>
+    </div>
+    <div class="flex flex-wrap items-center gap-3 text-xs">
+      <span id="cinema-readout" class="num font-semibold px-2.5 py-1 rounded-full" style="background: var(--well); color: var(--azure);">Survole l'hypnogramme</span>
+      <div class="flex items-center gap-2.5 text-[11px]" style="color: var(--muted);">
+        <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background: var(--cobalt);"></i>Profond</span>
+        <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background: var(--azure);"></i>REM</span>
+        <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background: var(--jade);"></i>Léger</span>
+        <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background: var(--coral);"></i>Éveil</span>
+      </div>
+    </div>
+  </div>
+  <div class="relative rounded-2xl p-3" style="background: var(--well);">
+    <svg id="cinema-hypno-svg" viewBox="0 0 720 156" class="w-full h-40 overflow-visible" role="img" aria-label="Hypnogramme et pouls nocturne"></svg>
+    <div class="flex justify-between text-[11px] num mt-1 px-1" style="color: var(--muted);" id="cinema-axis">
+      <span id="cinema-start">–</span>
+      <span>Milieu de nuit</span>
+      <span id="cinema-end">–</span>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if brain is defined and brain %}
+{% set cir = brain.get('circadian', {}) %}
+{% set spec = cir.get('spec', {}) %}
+{% set bc = brain.get('caffeine', {}) %}
+<section class="lm-plane p-5 space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <p class="caption">Ancre Circadienne &amp; Caféine</p>
+      <h2 class="text-sm font-semibold mt-0.5">{{ spec.get('label', 'Quotidien · Domicile') }}</h2>
+      <p class="text-xs mt-0.5" style="color: var(--text-secondary);">{{ spec.get('note', '') }}</p>
+    </div>
+    <div class="flex flex-wrap gap-1.5">
+      {% for key, item in cir.get('presets', {}).items() %}
+      <form method="post" action="/api/brain/signals">
+        <input type="hidden" name="tz_preset" value="{{ key }}">
+        <input type="hidden" name="next" value="/sommeil">
+        <button type="submit" class="lm-pill-btn {{ 'is-on' if cir.get('preset') == key }}">{{ item.label }}</button>
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+    <div class="sc-tile p-3"><p class="caption">Lumière matin</p><p class="font-semibold num mt-1">{{ spec.get('light', '07:15') }}</p></div>
+    <div class="sc-tile p-3"><p class="caption">Dernier café max</p><p class="font-semibold num mt-1">{{ spec.get('caf', '14:00') }}</p><p class="text-[11px] num" style="color: var(--muted);">Aujourd'hui : {{ bc.get('last_coffee', 'Aucun') }}</p></div>
+    <div class="sc-tile p-3"><p class="caption">Dernier repas</p><p class="font-semibold num mt-1">{{ spec.get('meal', '20:30') }}</p></div>
+    <div class="sc-tile p-3"><p class="caption">Coupure écrans</p><p class="font-semibold num mt-1">{{ spec.get('screen', '22:15') }}</p><p class="text-[11px] num" style="color: var(--muted);">Sas calculé : {{ bc.get('wind_down', '22:35') }}</p></div>
+  </div>
+</section>
+{% endif %}
+
+{% if report.count %}
 {% if report.conclusions %}
-<section class="card p-5">
+<section class="lm-plane p-5">
   <h2 class="card-title mb-2.5">{{ icon('sparkles', 16) }} Ce que disent tes nuits</h2>
   <ul class="space-y-2 text-sm">
     {% for line in report.conclusions %}
-    <li class="flex gap-2.5 sc-tile p-2.5"><span style="color: var(--accent);">•</span><span>{{ line }}</span></li>
+    <li class="flex gap-2.5 sc-tile p-2.5"><span style="color: var(--jade);">•</span><span>{{ line }}</span></li>
     {% endfor %}
   </ul>
 </section>
 {% endif %}
 
-<!-- 60/40 Master-Detail Interactive Night Timeline + Sticky Inspector -->
+<!-- 60/40 Master-Detail Interactive 14-Night Circadian Ribbon + Sticky Inspector -->
 <div class="sc-grid-7-5 items-start">
-  <section class="card p-5">
-    <h2 class="card-title mb-1">{{ icon('moon', 16) }} Nuit par nuit</h2>
+  <section class="lm-plane p-5">
+    <h2 class="card-title mb-1">{{ icon('moon', 16) }} Ruban circadien (14 nuits)</h2>
     <p class="text-xs mb-3" style="color: var(--muted);">
-      <span style="color: var(--orange);">▮</span> réveil probable · <span style="color: var(--critical);">▬</span> éveil final · point : ressenti matin. Clique ou survole une nuit.
+      <span style="color: var(--amber);">▮</span> réveil probable · <span style="color: var(--coral);">▬</span> éveil final · point : ressenti matin. Clique ou survole une nuit.
     </p>
-    <div class="flex items-center gap-2 mb-1.5 text-[10px] num" style="color: var(--muted);">
-      <span class="shrink-0" style="width: 5.5rem;"></span>
-      <div class="relative flex-1 h-3">
-        {% for x, h in [(120, '23 h'), (240, '1 h'), (360, '3 h'), (480, '5 h'), (600, '7 h')] %}
+    <div class="lm-sleep-grid mb-1.5 text-[11px] num" style="color: var(--muted);">
+      <span></span>
+      <div class="relative h-3.5">
+        {% for x, h in [(120, '23h'), (240, '1h'), (360, '3h'), (480, '5h'), (600, '7h')] %}
         <span class="absolute whitespace-nowrap" style="left: {{ (x / 720 * 100)|round(2) }}%; transform: translateX(-50%);">{{ h }}</span>
         {% endfor %}
       </div>
-      <span class="shrink-0" style="width: 3.4rem;"></span>
+      <span></span>
     </div>
-    <ul class="space-y-2">
+    <ul class="space-y-1.5">
       {% for n in report.nights %}
-      <li class="night-row flex items-center gap-2" tabindex="0" data-night="{{ loop.index0 }}">
-        <span class="shrink-0 text-xs leading-tight" style="width: 5.5rem;">
+      <li class="night-row lm-night-row lm-sleep-grid" tabindex="0" data-night="{{ loop.index0 }}">
+        <span class="text-xs leading-tight truncate">
           {{ n.day_label.split(' ')[0][:3] }} {{ n.date[8:10] }}/{{ n.date[5:7] }}<br>
           <span class="num" style="color: var(--muted);">{{ n.bed }}–{{ n.wake }}</span>
         </span>
-        <svg viewBox="0 0 720 18" preserveAspectRatio="none" class="night-bar flex-1 h-5" role="img"
+        <svg viewBox="0 0 720 18" preserveAspectRatio="none" class="night-bar lm-night-svg" role="img"
              aria-label="Nuit du {{ n.day_label }} : {{ duration(n.sleep_min) }} estimées">
           {% for x in [120, 240, 360, 480, 600] %}<line x1="{{ x }}" x2="{{ x }}" y1="0" y2="18" stroke="var(--grid)" stroke-width="1"/>{% endfor %}
-          <rect x="{{ n.x0 }}" y="4" width="{{ [n.x1 - n.x0, 1]|max }}" height="10" rx="3" fill="color-mix(in srgb, var(--accent) 55%, transparent)"/>
+          <rect x="{{ n.x0 }}" y="4" width="{{ [n.x1 - n.x0, 1]|max }}" height="10" rx="3" fill="color-mix(in srgb, var(--azure) 55%, transparent)"/>
           {% for w in n.wakes if not (n.final_x is defined and loop.last) %}
-          <rect class="wake" x="{{ w.x }}" y="1" width="{{ [w.minutes, 4]|max }}" height="16" rx="1" fill="var(--orange)"
+          <rect class="wake" x="{{ w.x }}" y="1" width="{{ [w.minutes, 4]|max }}" height="16" rx="1" fill="var(--amber)"
             data-tip="Réveil à {{ w.at }} · {{ w.minutes }} min{% if w.peak_bpm %} · {{ w.peak_bpm }} bpm{% endif %}{% if w.watch %} · vu montre{% endif %}"></rect>
           {% endfor %}
           {% if n.final_x is defined %}
-          <rect class="wake" x="{{ n.final_x }}" y="1" width="{{ [n.x1 - n.final_x, 3]|max }}" height="16" rx="2" fill="var(--critical)"
+          <rect class="wake" x="{{ n.final_x }}" y="1" width="{{ [n.x1 - n.final_x, 3]|max }}" height="16" rx="2" fill="var(--coral)"
             data-tip="Réveillé dès {{ n.final_wake }} jusqu'au lever ({{ n.wake }})"></rect>
           {% endif %}
           <line class="night-cursor" x1="0" x2="0" y1="0" y2="18"/>
         </svg>
-        <span class="shrink-0 text-xs num text-right" style="width: 3.4rem;">
+        <span class="text-xs num text-right">
           {{ duration(n.sleep_min) }}
           {% if n.felt %}<span class="inline-block w-2 h-2 rounded-full align-middle ml-0.5" style="background: var({{ '--good' if n.felt == 'good' else '--warning' if n.felt == 'ok' else '--critical' }});"></span>{% endif %}
           <br><span style="color: var(--muted);">{% if n.score is not none %}{{ n.score }}{% endif %}</span>
@@ -118,14 +192,14 @@
   </section>
 
   <!-- Sticky Right Night Inspector -->
-  <aside class="card p-5 lg:sticky lg:top-24" id="night-detail" aria-live="polite">
+  <aside class="lm-plane p-5 lg:sticky lg:top-24" id="night-detail" aria-live="polite">
     <p class="text-xs text-center py-6" style="color: var(--muted);">{{ icon('moon', 13) }} Sélectionne une nuit à gauche.</p>
   </aside>
 </div>
 
 <div id="night-tip" class="float-tip" role="tooltip" hidden></div>
 
-<details class="card p-5 text-xs fold" style="color: var(--text-secondary);">
+<details class="lm-plane p-5 text-xs fold" style="color: var(--text-secondary);">
   <summary class="caption cursor-pointer list-none inline-flex items-center gap-1.5">Comment c'est calculé <span class="fold-chevron">{{ icon('chevron-down', 12) }}</span></summary>
   <p class="mt-2 leading-relaxed">
     Un réveil probable correspond à un pouls restant ≥ 2 min à +10 bpm au-dessus du niveau nocturne de base, ou une phase d'éveil montre. Un réveil tardif sans retour au calme compte comme éveil final. Estimation non médicale.
@@ -142,8 +216,14 @@
     const AXIS_START_MIN = {{ axis_start_h }} * 60;
     const tip = document.getElementById('night-tip');
     const panel = document.getElementById('night-detail');
+    const cinemaSvg = document.getElementById('cinema-hypno-svg');
+    const cinemaTitle = document.getElementById('cinema-title');
+    const cinemaReadout = document.getElementById('cinema-readout');
+    const cinemaStart = document.getElementById('cinema-start');
+    const cinemaEnd = document.getElementById('cinema-end');
     if (!tip || !panel) return;
     document.body.appendChild(tip);
+
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const clock = (axisMin) => {
       const m = Math.round(AXIS_START_MIN + axisMin) % 1440;
@@ -151,6 +231,13 @@
     };
     const dur = (m) => Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0');
     const felt = { good: 'bien dormi', ok: 'nuit normale', bad: 'mal dormi' };
+    const stageMeta = {
+      awake: { y: 8, h: 20, col: 'var(--coral)', label: 'Éveil' },
+      rem: { y: 34, h: 22, col: 'var(--azure)', label: 'REM' },
+      light: { y: 62, h: 26, col: 'var(--jade)', label: 'Léger' },
+      deep: { y: 94, h: 30, col: 'var(--cobalt)', label: 'Profond' },
+    };
+
     const showTip = (text, x, y) => {
       tip.textContent = text; tip.hidden = false;
       const w = tip.offsetWidth;
@@ -160,10 +247,73 @@
     const hideTip = () => { tip.hidden = true; };
     let pinned = 0;
 
+    const renderCinema = (n) => {
+      if (!cinemaSvg || !n) return;
+      if (cinemaTitle) cinemaTitle.textContent = `${n.day_label.charAt(0).toUpperCase() + n.day_label.slice(1)} · ${dur(n.sleep_min)}`;
+      if (cinemaStart) cinemaStart.textContent = n.bed || '–';
+      if (cinemaEnd) cinemaEnd.textContent = n.wake || '–';
+      const bands = (n.stage_bands && n.stage_bands.length)
+        ? n.stage_bands
+        : [{ p0: 0, p1: 1, s: 'light' }];
+      const rects = bands.map((b) => {
+        const meta = stageMeta[b.s] || stageMeta.light;
+        const x = (b.p0 * 720).toFixed(1);
+        const w = Math.max(2, (b.p1 - b.p0) * 720).toFixed(1);
+        return `<rect x="${x}" y="${meta.y}" width="${w}" height="${meta.h}" rx="4" fill="${meta.col}" opacity="0.88"/>`;
+      }).join('');
+
+      let hrPath = '';
+      const hrs = n.hr_series || [];
+      if (hrs.length >= 2) {
+        const vals = hrs.map((pt) => pt.bpm);
+        const mn = Math.min(...vals) - 4;
+        const mx = Math.max(...vals, mn + 12);
+        const coords = hrs.map((pt) => {
+          const x = (pt.p * 720).toFixed(1);
+          const y = (146 - ((pt.bpm - mn) / (mx - mn)) * 32).toFixed(1);
+          return `${x},${y}`;
+        });
+        hrPath = `<polyline fill="none" stroke="var(--text-primary)" stroke-width="2" stroke-opacity="0.72" points="${coords.join(' ')}"/>`;
+      }
+
+      cinemaSvg.innerHTML = `
+        <line x1="0" y1="130" x2="720" y2="130" stroke="var(--grid)" stroke-width="1"/>
+        ${rects}
+        ${hrPath}
+        <line id="cinema-hairline" x1="0" y1="0" x2="0" y2="152" stroke="var(--text-primary)" stroke-width="1.5" stroke-dasharray="3 3" opacity="0"/>
+      `;
+
+      cinemaSvg.onpointermove = (e) => {
+        const box = cinemaSvg.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
+        const x = frac * 720;
+        const hair = document.getElementById('cinema-hairline');
+        if (hair) { hair.setAttribute('x1', x); hair.setAttribute('x2', x); hair.setAttribute('opacity', '0.7'); }
+        const b = bands.find((seg) => frac >= seg.p0 && frac <= seg.p1) || bands[0];
+        const sLabel = (stageMeta[b.s] || stageMeta.light).label;
+        let hrTxt = '';
+        if (hrs.length) {
+          const near = hrs.reduce((best, cur) => Math.abs(cur.p - frac) < Math.abs(best.p - frac) ? cur : best, hrs[0]);
+          hrTxt = ` · ${near.bpm} bpm`;
+        }
+        const totalMin = n.in_bed_min || 420;
+        const bedParts = (n.bed || '23:00').split(':').map(Number);
+        const curMin = ((bedParts[0] || 23) * 60 + (bedParts[1] || 0) + Math.round(frac * totalMin)) % 1440;
+        const hhmm = String(Math.floor(curMin / 60)).padStart(2, '0') + ':' + String(curMin % 60).padStart(2, '0');
+        if (cinemaReadout) cinemaReadout.textContent = `${hhmm} · ${sLabel}${hrTxt}`;
+      };
+      cinemaSvg.onpointerleave = () => {
+        const hair = document.getElementById('cinema-hairline');
+        if (hair) hair.setAttribute('opacity', '0');
+        if (cinemaReadout) cinemaReadout.textContent = n.hr_base ? `Pouls nuit médian ${n.hr_base} bpm` : 'Survole l\'hypnogramme';
+      };
+    };
+
     const detail = (i) => {
       const n = nights[i];
       if (!n) return;
       document.querySelectorAll('.night-row').forEach((r) => r.classList.toggle('is-picked', r.dataset.night === String(i)));
+      renderCinema(n);
 
       const totalBed = Math.max(1, n.in_bed_min || n.watch_sleep_min || 1);
       const deepPct = Math.round(100 * (n.deep_min || 0) / totalBed);
@@ -176,16 +326,16 @@
         <div class="mt-3">
           <p class="caption mb-1.5">Phases estimées</p>
           <div class="sleep-stage-bar">
-            <span style="width:${deepPct}%;background:var(--violet);" title="Profond ${dur(n.deep_min || 0)}"></span>
-            <span style="width:${remPct}%;background:var(--aqua);" title="Paradoxal ${dur(n.rem_min || 0)}"></span>
-            <span style="width:${lightPct}%;background:var(--blue);" title="Léger"></span>
-            <span style="width:${awakePct}%;background:var(--orange);" title="Éveil"></span>
+            <span style="width:${deepPct}%;background:var(--cobalt);" title="Profond ${dur(n.deep_min || 0)}"></span>
+            <span style="width:${remPct}%;background:var(--azure);" title="Paradoxal ${dur(n.rem_min || 0)}"></span>
+            <span style="width:${lightPct}%;background:var(--jade);" title="Léger ${dur(n.light_min || 0)}"></span>
+            <span style="width:${awakePct}%;background:var(--coral);" title="Éveil"></span>
           </div>
           <div class="flex flex-wrap gap-3 text-[11px] mt-1.5" style="color:var(--muted);">
-            <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background:var(--violet);"></i>Profond ${dur(n.deep_min || 0)}</span>
-            <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background:var(--aqua);"></i>REM ${dur(n.rem_min || 0)}</span>
-            <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background:var(--blue);"></i>Léger</span>
-            <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background:var(--orange);"></i>Éveil ${dur(awakeMin)}</span>
+            <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background:var(--cobalt);"></i>Profond ${dur(n.deep_min || 0)}</span>
+            <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background:var(--azure);"></i>REM ${dur(n.rem_min || 0)}</span>
+            <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background:var(--jade);"></i>Léger</span>
+            <span><i class="inline-block w-2 h-2 rounded-sm mr-1" style="background:var(--coral);"></i>Éveil ${dur(awakeMin)}</span>
           </div>
         </div>`;
 
@@ -200,7 +350,7 @@
       if (n.felt) facts.push(['Ressenti matin', felt[n.felt]]);
 
       const wakes = n.wakes.map((w) =>
-        `<li><span class="num font-semibold" style="color: var(--orange);">${esc(w.at)}</span> · ${w.minutes} min` +
+        `<li><span class="num font-semibold" style="color: var(--amber);">${esc(w.at)}</span> · ${w.minutes} min` +
         (w.peak_bpm ? ` · ${w.peak_bpm} bpm` : '') + (w.watch ? ' · vu montre' : '') + '</li>').join('');
 
       panel.innerHTML = `
@@ -210,7 +360,7 @@
         <dl class="night-facts mt-4 pt-3" style="border-top: 1px solid var(--border);">${facts.map(([k, v]) => `<dt>${k}</dt><dd class="num">${v}</dd>`).join('')}</dl>` +
         (n.wakes.length || n.final_wake
           ? `<div class="mt-4 pt-3" style="border-top: 1px solid var(--border);"><p class="caption">Réveils détectés</p><ul class="text-xs mt-1.5 space-y-1">${wakes}` +
-            (n.final_wake ? `<li><span class="num font-semibold" style="color: var(--critical);">${esc(n.final_wake)}</span> · éveillé jusqu'au lever</li>` : '') + '</ul></div>'
+            (n.final_wake ? `<li><span class="num font-semibold" style="color: var(--coral);">${esc(n.final_wake)}</span> · éveillé jusqu'au lever</li>` : '') + '</ul></div>'
           : (n.has_hr ? '<p class="text-xs mt-3" style="color: var(--good);">Aucun réveil détecté au pouls.</p>'
                       : '<p class="text-xs mt-3" style="color: var(--muted);">Pas de courbe de pouls enregistrée.</p>'));
     };

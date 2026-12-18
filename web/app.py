@@ -16,6 +16,7 @@ path except /login and /static behind having a valid session.
 
 import datetime as dt
 import hashlib
+import hmac
 import itertools
 import json
 import math
@@ -52,12 +53,16 @@ import achievements
 import assistant
 import body
 import bonus
+import coach_brain
 import correlations
 import custom_moves
 import day_actions
 import doctor
 import done_sessions
+import experiments
+import joint_prehab
 import life_modes
+import longevity
 import meals
 import meds
 import mfp_goals
@@ -67,6 +72,7 @@ import sent_log
 import session_history
 import settings_check
 import social
+import tdee_engine
 import weekly_review
 import weight_stall
 import sleep_analysis
@@ -125,7 +131,7 @@ NAV = (
 )
 ALWAYS_SHOWN = ("/", "/settings")
 
-# Five core pillars shown in the floating dock, plus their grouped sub-tabs.
+# Five core pillars shown in the Lumen floating dock, plus their grouped sub-tabs.
 PILLARS = (
     {
         "id": "today",
@@ -136,26 +142,34 @@ PILLARS = (
         "subtabs": (),
     },
     {
+        "id": "sleep",
+        "label": "Sommeil",
+        "icon": "moon",
+        "default_href": "/sommeil",
+        "paths": ("/sommeil",),
+        "subtabs": (),
+    },
+    {
         "id": "training",
-        "label": "Entraînement",
+        "label": "Sport",
         "icon": "dumbbell",
         "default_href": "/programme",
         "paths": ("/programme", "/sessions", "/muscles"),
         "subtabs": (
-            ("/programme", "kettlebell", "Programme"),
+            ("/programme", "kettlebell", "Programme & Cap"),
+            ("/muscles", "activity", "Muscles & Articulations"),
             ("/sessions", "calendar", "Journal"),
-            ("/muscles", "activity", "Muscles & Charge"),
         ),
     },
     {
         "id": "nutrition",
-        "label": "Nutrition",
+        "label": "Repas",
         "icon": "flame",
         "default_href": "/repas",
         "paths": ("/repas", "/progress", "/body"),
         "subtabs": (
             ("/repas", "camera", "Repas"),
-            ("/progress", "trending-up", "Poids & Bilan"),
+            ("/progress", "trending-up", "Métabolisme & Poids"),
             ("/body", "lock", "Corps"),
         ),
     },
@@ -163,24 +177,16 @@ PILLARS = (
         "id": "health",
         "label": "Santé",
         "icon": "heart-pulse",
-        "default_href": "/sommeil",
-        "paths": ("/sommeil", "/trends", "/bilan", "/medicaments", "/rapport-medical"),
-        "subtabs": (
-            ("/sommeil", "moon", "Sommeil"),
-            ("/trends", "activity", "Biométrie"),
-            ("/bilan", "bar-chart", "Bilan hebdo"),
-            ("/medicaments", "pill", "Médicaments"),
+        "default_href": "/trends",
+        "paths": (
+            "/trends", "/bilan", "/medicaments", "/rapport-medical",
+            "/achievements", "/achievements/history",
         ),
-    },
-    {
-        "id": "trophies",
-        "label": "Trophées",
-        "icon": "trophy",
-        "default_href": "/achievements",
-        "paths": ("/achievements", "/achievements/history"),
         "subtabs": (
-            ("/achievements", "trophy", "Collection"),
-            ("/achievements/history", "calendar", "Historique"),
+            ("/trends", "activity", "Biométrie & Labo"),
+            ("/medicaments", "pill", "Médicaments"),
+            ("/bilan", "bar-chart", "Bilan hebdo"),
+            ("/achievements", "trophy", "Trophées"),
         ),
     },
 )
@@ -241,6 +247,8 @@ def _ui_context(request: Request) -> dict:
     """
     accent, language, hidden = ACCENTS[0], "fr", set()
     top_readiness, recent_messages = None, []
+    top_brain: dict = {}
+    recent_captures: list[dict] = []
     user_id = request.session.get("user_id") if "session" in request.scope else None
     if user_id:
         conn = db.connect()
@@ -249,6 +257,13 @@ def _ui_context(request: Request) -> dict:
             language = db.get_setting(conn, user_id, "language") or language
             hidden = hidden_pages(conn, user_id)
             top_readiness, recent_messages = _top_bar_summary(conn, user_id)
+            try:
+                date = today_str(conn, user_id)
+                top_brain = coach_brain.compute(conn, user_id, date)
+                recent_captures = experiments.recent_captures(conn, user_id, limit=6)
+            except Exception:
+                top_brain = {}
+                recent_captures = []
         finally:
             conn.close()
 
@@ -275,6 +290,8 @@ def _ui_context(request: Request) -> dict:
                 "active": path in p["paths"],
             }
         else:
+            if p["default_href"] not in ALWAYS_SHOWN and p["default_href"] in hidden:
+                continue
             subs = []
             item = {
                 "id": p["id"],
@@ -303,6 +320,8 @@ def _ui_context(request: Request) -> dict:
         "show_data": "/data" not in hidden,
         "top_readiness": top_readiness,
         "recent_messages": recent_messages,
+        "top_brain": top_brain,
+        "recent_captures": recent_captures,
         # The chat panel (base.html -> _assistant.html): its language,
         # whether a local model is configured, and whose conversation
         # the browser keeps.
@@ -328,7 +347,10 @@ templates.env.globals.update(icon=icon, session_badge=session_badge,
 
 # /quick/: one-tap links from phone notifications, signed (quick_links)
 # instead of logged in.
-_PUBLIC_PREFIXES = ("/login", "/static", "/sw.js", "/signup", "/passkey/login", "/quick/", "/api/webhooks/")
+_PUBLIC_PREFIXES = (
+    "/login", "/static", "/sw.js", "/signup", "/passkey/login",
+    "/quick/", "/api/webhooks/", "/api/quick-capture/",
+)
 
 
 @app.get("/sw.js")
@@ -346,7 +368,7 @@ async def require_login(request: Request, call_next):
     if request.url.path.startswith(_PUBLIC_PREFIXES):
         return await call_next(request)
     if not request.session.get("user_id"):
-        if request.url.path.startswith("/assistant/"):
+        if request.url.path.startswith(("/assistant/", "/api/")):
             # fetch() would follow a redirect to the login page's HTML.
             return JSONResponse({"error": "login"}, status_code=401)
         return RedirectResponse("/login")
@@ -1586,6 +1608,12 @@ def home(request: Request) -> HTMLResponse:
     tsb_sim = training_load.simulate_tomorrow_tsb(
         conn, user_id, (session_values or {}).get("duration_min") or 30, today=date,
     )
+    brain = coach_brain.compute(conn, user_id, date)
+    tdee = tdee_engine.compute_tdee(conn, user_id, date)
+    joints = joint_prehab.today_status(conn, user_id, date)
+    desk_h = int(brain.get("activity", {}).get("desk_hours") or 8)
+    prehab = joint_prehab.build_prehab_routine(joints, desk_h)
+    periodization = longevity.periodization_state(conn, user_id, date)
 
     return templates.TemplateResponse(
         request, "home.html", {
@@ -1654,6 +1682,11 @@ def home(request: Request) -> HTMLResponse:
             "home_layout": home_layout,
             "is_sunday": dt.date.fromisoformat(date).weekday() == 6,
             "targets": targets,
+            "brain": brain,
+            "tdee": tdee,
+            "joints": joints,
+            "prehab": prehab,
+            "periodization": periodization,
         },
     )
 
@@ -2266,6 +2299,8 @@ def progress_page(request: Request) -> HTMLResponse:
             "bundle": bundle,
             "targets": progress.macro_targets(conn, user_id, date),
             "observed": progress.observed_tdee(conn, user_id, date),
+            "tdee": tdee_engine.compute_tdee(conn, user_id, date),
+            "periodization": longevity.periodization_state(conn, user_id, date),
             "stall": weight_stall.diagnose(conn, user_id, date),
             "by_method": progress.target_by_method(conn, user_id, date),
             "level_history": level_history,
@@ -2423,6 +2458,14 @@ def trends(request: Request) -> HTMLResponse:
             "latest_load": latest_load,
             "hrv_values": [hrv_by_date.get(d) for d in dates],
             "readiness_values": [readiness_by_date.get(d) for d in dates],
+            "biomarkers": longevity.list_biomarkers(conn, user_id),
+            "marker_presets": longevity.MARKER_PRESETS,
+            "latest_bp": longevity.latest_blood_pressure(conn, user_id),
+            "active_exp": experiments.active_experiment(conn, user_id, date),
+            "exp_presets": experiments.PRESETS,
+            "playbook": experiments.list_playbook(conn, user_id),
+            "brain": coach_brain.compute(conn, user_id, date),
+            "recent_captures": experiments.recent_captures(conn, user_id, limit=8),
         },
     )
 
@@ -2465,6 +2508,9 @@ def muscles_page(request: Request) -> HTMLResponse:
         session_history.history(conn, user_id, history_type, date)
         if history_type else []
     )
+    joints = joint_prehab.today_status(conn, user_id, date)
+    day_sigs = coach_brain.get_day_signals(conn, user_id, date)
+    desk_hours = int(day_sigs.get("desk_hours") or 8)
     return templates.TemplateResponse(
         request, "muscles.html", {
             "recovery_fig": mctx["recovery_fig"],
@@ -2495,6 +2541,12 @@ def muscles_page(request: Request) -> HTMLResponse:
             "personal_records": workout_logs.personal_records(conn, user_id, limit=15),
             "recent_logs": workout_logs.recent_logs(conn, user_id, limit=15),
             "active_injuries": life_modes.active_injuries(conn, user_id, date),
+            "structural": longevity.structural_balance(conn, user_id, date, days=14),
+            "joints": joints,
+            "prehab": joint_prehab.build_prehab_routine(joints, desk_hours),
+            "form_cues": joint_prehab.list_form_cues(conn, user_id),
+            "cardio_8020": longevity.polarized_cardio(conn, user_id, date, days=14),
+            "desk_hours": desk_hours,
         },
     )
 
@@ -3230,6 +3282,9 @@ def programme_page(request: Request) -> HTMLResponse:
              (v["muscles"] or {}).items(), key=lambda kv: -kv[1]) if m in muscles.MUSCLES][:3]}
         for v in exercise_library.catalogue(equipment)]
     prs = {r["move_key"]: r for r in workout_logs.personal_records(conn, user_id, limit=50)}
+    joints = joint_prehab.today_status(conn, user_id, today)
+    day_sigs = coach_brain.get_day_signals(conn, user_id, today)
+    desk_h = int(day_sigs.get("desk_hours") or 8)
     return templates.TemplateResponse(
         request, "programme.html", {
             "catalogue": catalogue,
@@ -3249,6 +3304,12 @@ def programme_page(request: Request) -> HTMLResponse:
             "muscle_choices": sorted(muscles.MUSCLES.items(), key=lambda kv: kv[1]),
             "personal_records": prs,
             "today": today,
+            "periodization": longevity.periodization_state(conn, user_id, today),
+            "pillars_star": longevity.north_star_pillars(conn, user_id, today),
+            "cardio_8020": longevity.polarized_cardio(conn, user_id, today, days=14),
+            "joints": joints,
+            "prehab": joint_prehab.build_prehab_routine(joints, desk_h),
+            "form_cues": joint_prehab.list_form_cues(conn, user_id),
         },
     )
 
@@ -3439,6 +3500,8 @@ def settings_page(request: Request) -> HTMLResponse:
         f"http://smart_coach-web:8080/api/webhooks/nutritrace/"
         f"{urllib.parse.quote(username)}"
     )
+    capture_token = experiments.ensure_capture_token(conn, user_id)
+    capture_url = str(request.url_for("quick_capture_webhook", username=username))
     return templates.TemplateResponse(
         request, "settings.html", {
             "settings": settings, "levels": levels,
@@ -3464,6 +3527,10 @@ def settings_page(request: Request) -> HTMLResponse:
             "nt_configured": nutritrace_api.is_configured(conn, user_id),
             "nt_webhook_public": nt_webhook_public,
             "nt_webhook_docker": nt_webhook_docker,
+            "capture_token": capture_token,
+            "capture_url": capture_url,
+            "periodization_phases": longevity.PHASES,
+            "tz_presets": coach_brain.TZ_PRESETS,
             "saved": request.query_params.get("saved") is not None,
             "note": request.query_params.get("note"),
             "username": username,
@@ -3502,6 +3569,7 @@ async def save_settings(request: Request, background: BackgroundTasks):
     user_id = current_user_id(request)
     form = await request.form()
     old_kg = exercise_library.equipment_for(conn, user_id).get("kettlebell_kg")
+    old_phase = db.get_setting(conn, user_id, "periodization_phase")
     refused: list[str] = []
     for key in db.DEFAULT_SETTINGS:
         if key in form:
@@ -3510,6 +3578,9 @@ async def save_settings(request: Request, background: BackgroundTasks):
                 refused.append(note)
             else:
                 db.set_setting(conn, user_id, key, value)
+    new_phase = db.get_setting(conn, user_id, "periodization_phase")
+    if "periodization_phase" in form and new_phase and new_phase != old_phase and new_phase in longevity.PHASES:
+        longevity.set_phase(conn, user_id, new_phase, today_str(conn, user_id))
     # Modules: a box per page, ticked = shown. Only on the form that
     # carries the boxes (others leave the menu as it is).
     if "modules_form" in form:
@@ -3876,7 +3947,8 @@ def sleep_page(request: Request) -> HTMLResponse:
     """The last two weeks of nights: estimate, awakenings, conclusions."""
     conn = get_conn()
     user_id = current_user_id(request)
-    report = sleep_analysis.period(conn, user_id, today_str(conn, user_id))
+    today = today_str(conn, user_id)
+    report = sleep_analysis.period(conn, user_id, today)
     for night in report["nights"]:
         night["x0"] = _axis_min(night["start_iso"])
         night["x1"] = _axis_min(night["end_iso"])
@@ -3887,7 +3959,11 @@ def sleep_page(request: Request) -> HTMLResponse:
             night["final_x"] = last["x"]
         night["day_label"] = date_label_fr(night["date"])
     return templates.TemplateResponse(
-        request, "sleep.html", {"report": report, "axis_start_h": SLEEP_AXIS_START_H},
+        request, "sleep.html", {
+            "report": report,
+            "axis_start_h": SLEEP_AXIS_START_H,
+            "brain": coach_brain.compute(conn, user_id, today),
+        },
     )
 
 
@@ -3939,6 +4015,8 @@ def meals_page(request: Request) -> HTMLResponse:
             "yesterday": (dt.date.fromisoformat(date)
                           - dt.timedelta(days=1)).isoformat(),
             "today": date, "note": request.query_params.get("note"),
+            "tdee": tdee_engine.compute_tdee(conn, user_id, date),
+            "brain": coach_brain.compute(conn, user_id, date),
         },
     )
 
@@ -4326,6 +4404,8 @@ def medical_report_page(request: Request) -> HTMLResponse:
             "active_injuries": life_modes.active_injuries(conn, user_id, today),
             "top_tags": top_tags,
             "period_stats": metrics.period_stats(conn, user_id, today, days),
+            "biomarkers": longevity.list_biomarkers(conn, user_id),
+            "latest_bp": longevity.latest_blood_pressure(conn, user_id),
         },
     )
     resp.headers.update(_PRIVATE_HEADERS)
@@ -4463,4 +4543,480 @@ def body_delete_all(request: Request):
     conn = get_conn()
     count = body.delete_all(conn, current_user_id(request))
     return _body_redirect(f"{count} photo(s) supprimee(s).")
+
+
+# --- Lumen OS Adaptive Engines & Quick Capture APIs ---
+
+def _wants_json(request: Request) -> bool:
+    accept = request.headers.get("accept", "")
+    ctype = request.headers.get("content-type", "")
+    return (
+        "application/json" in accept
+        or ctype.startswith("application/json")
+        or request.headers.get("x-requested-with") == "fetch"
+    )
+
+
+async def _read_payload(request: Request) -> dict:
+    ctype = request.headers.get("content-type", "")
+    if "application/json" in ctype:
+        try:
+            data = await request.json()
+            return data if isinstance(data, dict) else {}
+        except ValueError:
+            return {}
+    try:
+        form = await request.form()
+        return {k: v for k, v in form.items()}
+    except Exception:
+        return {}
+
+
+def _safe_next(raw: object, default_url: str) -> str:
+    val = str(raw or "").strip()
+    if val.startswith("/") and not val.startswith("//"):
+        return val
+    return default_url
+
+
+def _redirect_back(request: Request, payload: dict, default_url: str, note: str | None = None) -> RedirectResponse:
+    target = _safe_next(payload.get("next"), default_url)
+    if note:
+        sep = "&" if "?" in target else "?"
+        base, *frag = target.split("#", 1)
+        url = f"{base}{sep}{urlencode({'note': note})}"
+        if frag:
+            url += f"#{frag[0]}"
+        return RedirectResponse(url, status_code=303)
+    return RedirectResponse(target, status_code=303)
+
+
+def _as_bool(val: object) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in ("1", "true", "yes", "oui", "on")
+
+
+@app.get("/api/brain/state")
+def api_brain_state(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    state = coach_brain.compute(conn, user_id, date)
+    return JSONResponse({
+        **state,
+        "recent_captures": experiments.recent_captures(conn, user_id, limit=8),
+    })
+
+
+@app.post("/api/brain/signals")
+async def api_brain_signals(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    fields: dict = {}
+    notes: list[str] = []
+
+    if "storm_mode" in payload and str(payload["storm_mode"]).strip().lower() in ("normal", "cognitive", "illness"):
+        fields["storm_mode"] = str(payload["storm_mode"]).strip().lower()
+        notes.append(f"Bouclier {fields['storm_mode']}")
+    elif "illness_mode" in payload:
+        ill = _as_bool(payload["illness_mode"])
+        fields["storm_mode"] = "illness" if ill else "normal"
+        notes.append("Mode maladie activé" if ill else "Mode normal rétabli")
+
+    if "meeting_hours" in payload and str(payload["meeting_hours"]).strip() != "":
+        try:
+            mh = max(0, min(14, int(float(str(payload["meeting_hours"]).replace(",", ".")))))
+            fields["meeting_hours"] = mh
+            notes.append(f"Réunions {mh} h")
+        except (TypeError, ValueError):
+            pass
+
+    if "last_coffee_hhmm" in payload or "last_coffee_time" in payload:
+        raw_c = payload.get("last_coffee_hhmm", payload.get("last_coffee_time"))
+        hhmm = str(raw_c or "").strip() or None
+        fields["last_coffee_hhmm"] = hhmm
+        notes.append(f"Dernier café {hhmm or 'effacé'}")
+
+    if "desk_hours" in payload and str(payload["desk_hours"]).strip() != "":
+        try:
+            dh = max(0, min(16, int(float(str(payload["desk_hours"]).replace(",", ".")))))
+            db.set_setting(conn, user_id, "desk_hours_default", str(dh))
+            notes.append(f"Bureau {dh} h/j")
+        except (TypeError, ValueError):
+            pass
+
+    tzp = str(payload.get("tz_preset") or payload.get("tz_shift_preset") or "").strip()
+    if tzp and tzp in coach_brain.TZ_PRESETS:
+        db.set_setting(conn, user_id, "tz_shift_preset", tzp)
+        notes.append(f"Rythme {coach_brain.TZ_PRESETS[tzp]['label']}")
+
+    if "mental_stress" in payload and str(payload["mental_stress"]).strip() != "":
+        try:
+            lvl = int(float(str(payload["mental_stress"]).replace(",", ".")))
+            cur_tags = life_modes.tags_for_date(conn, user_id, date)
+            want_stress = lvl >= 6
+            if want_stress != ("stressed" in cur_tags):
+                life_modes.toggle_tag(conn, user_id, date, "stressed")
+            notes.append(f"Charge mentale {lvl}/10")
+        except (TypeError, ValueError):
+            pass
+
+    if fields:
+        coach_brain.update_day_signals(conn, user_id, date, **fields)
+    if notes:
+        coach_brain.record_adaptation(conn, user_id, date, "Signaux ajustés", " · ".join(notes))
+
+    brain = coach_brain.compute(conn, user_id, date)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "brain": brain})
+    return _redirect_back(request, payload, "/trends#storm", ", ".join(notes) or None)
+
+
+@app.post("/api/brain/approve-sync")
+async def api_brain_approve_sync(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    sync_key = str(payload.get("sync_key") or "watch-plan")[:64]
+    coach_brain.approve_sync(conn, user_id, date, sync_key)
+    brain = coach_brain.compute(conn, user_id, date)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "brain": brain})
+    return _redirect_back(request, payload, "/", "Synchronisation approuvée.")
+
+
+@app.post("/api/brain/override")
+async def api_brain_override(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    undo_kind = str(payload.get("undo_kind") or "manual")[:40]
+    coach_brain.apply_override(conn, user_id, date, undo_kind)
+    brain = coach_brain.compute(conn, user_id, date)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "brain": brain})
+    return _redirect_back(request, payload, "/", "Adaptation annulée pour aujourd'hui.")
+
+
+@app.post("/api/brain/overrides/clear")
+async def api_brain_overrides_clear(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    coach_brain.clear_overrides(conn, user_id, date)
+    brain = coach_brain.compute(conn, user_id, date)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "brain": brain})
+    return _redirect_back(request, payload, "/", "Protections réactivées.")
+
+
+@app.post("/api/quick-capture")
+async def api_quick_capture_session(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Texte requis."}, status_code=400)
+        return _redirect_back(request, payload, "/", "Capture vide.")
+    res = experiments.parse_and_apply(conn, user_id, text, date, source="Web")
+    brain = coach_brain.compute(conn, user_id, date)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "capture": res, "brain": brain})
+    return _redirect_back(request, payload, "/", res.get("summary") or "Capture enregistrée.")
+
+
+@app.post("/api/quick-capture/{username}", name="quick_capture_webhook")
+async def quick_capture_webhook(username: str, request: Request):
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT id FROM users WHERE username = ? AND approved = 1",
+        (username,),
+    ).fetchone()
+    if not row:
+        return JSONResponse({"error": "unknown user"}, status_code=404)
+    user_id = row["id"]
+
+    expected = (db.get_setting(conn, user_id, "quick_capture_token") or "").strip()
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    provided = ""
+    if auth_hdr.lower().startswith("bearer "):
+        provided = auth_hdr[7:].strip()
+    else:
+        provided = (request.headers.get("x-capture-token") or "").strip()
+    if not expected or not provided or not hmac.compare_digest(expected, provided):
+        return JSONResponse({"error": "invalid token"}, status_code=401)
+
+    raw_bytes = await request.body()
+    text = ""
+    ctype = request.headers.get("content-type", "")
+    if "application/json" in ctype:
+        try:
+            body_obj = json.loads(raw_bytes.decode("utf-8"))
+            if isinstance(body_obj, dict):
+                text = str(body_obj.get("text") or "").strip()
+            elif isinstance(body_obj, str):
+                text = body_obj.strip()
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            text = ""
+    else:
+        text = raw_bytes.decode("utf-8", errors="ignore").strip()
+    if not text:
+        return JSONResponse({"error": "empty text"}, status_code=400)
+
+    date = today_str(conn, user_id)
+    res = experiments.parse_and_apply(conn, user_id, text, date, source="Shortcut")
+    return JSONResponse({"ok": True, **res})
+
+
+@app.post("/settings/capture-token/regenerate")
+def regenerate_capture_token(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    experiments.ensure_capture_token(conn, user_id, regenerate=True)
+    return RedirectResponse(
+        "/settings?" + urlencode({"note": "Jeton Capture rapide régénéré."}) + "#quick-capture",
+        status_code=303,
+    )
+
+
+@app.post("/api/tdee/apply")
+async def api_tdee_apply(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    try:
+        delta = int(payload.get("delta_kcal") or 0)
+    except (TypeError, ValueError):
+        delta = 0
+    force = _as_bool(payload.get("force"))
+    res = tdee_engine.apply_adjustment(conn, user_id, delta, date, force=force)
+    if _wants_json(request):
+        return JSONResponse({"ok": res.get("applied", False), **res})
+    return _redirect_back(request, payload, "/progress", res.get("reason") or "Ajustement TDEE appliqué.")
+
+
+@app.post("/api/tdee/reset")
+async def api_tdee_reset(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    res = tdee_engine.reset_adjustment(conn, user_id, date)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, **res})
+    return _redirect_back(request, payload, "/progress", "Offset TDEE réinitialisé.")
+
+
+@app.post("/api/longevity/phase")
+async def api_longevity_phase(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    phase = str(payload.get("phase") or "").strip().lower()
+    try:
+        weeks = int(payload.get("weeks") or 12)
+    except (TypeError, ValueError):
+        weeks = 12
+    try:
+        state = longevity.set_phase(conn, user_id, phase, date, weeks=weeks)
+    except ValueError as error:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return _redirect_back(request, payload, "/programme", str(error))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "periodization": state})
+    return _redirect_back(request, payload, "/programme", f"Phase activée : {state['label']}.")
+
+
+@app.post("/api/longevity/biomarkers")
+async def api_longevity_add_biomarker(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    marker_key = str(payload.get("marker_key") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    unit = str(payload.get("unit") or "").strip()
+    local_date = str(payload.get("local_date") or date).strip() or date
+    note = str(payload.get("note") or "").strip()
+    opt_low = payload.get("opt_low")
+    opt_high = payload.get("opt_high")
+    try:
+        val = float(str(payload.get("value") or "").replace(",", "."))
+        low_f = float(str(opt_low).replace(",", ".")) if str(opt_low or "").strip() else None
+        high_f = float(str(opt_high).replace(",", ".")) if str(opt_high or "").strip() else None
+        bid = longevity.add_biomarker(
+            conn, user_id, local_date, name, val, unit,
+            marker_key=marker_key, opt_low=low_f, opt_high=high_f, note=note,
+        )
+    except (TypeError, ValueError) as error:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return _redirect_back(request, payload, "/trends#biomarkers", str(error))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": bid, "biomarkers": longevity.list_biomarkers(conn, user_id)})
+    return _redirect_back(request, payload, "/trends#biomarkers", "Biomarqueur enregistré.")
+
+
+@app.post("/api/longevity/biomarkers/{marker_id}/delete")
+async def api_longevity_delete_biomarker(request: Request, marker_id: int):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    payload = await _read_payload(request)
+    deleted = longevity.delete_biomarker(conn, user_id, marker_id)
+    if _wants_json(request):
+        return JSONResponse({"ok": deleted})
+    return _redirect_back(request, payload, "/trends#biomarkers")
+
+
+@app.post("/api/longevity/bp")
+async def api_longevity_add_bp(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    local_date = str(payload.get("local_date") or date).strip() or date
+    note = str(payload.get("note") or "").strip()
+    try:
+        sys_v = int(payload.get("systolic") or 0)
+        dia_v = int(payload.get("diastolic") or 0)
+        pulse_raw = str(payload.get("pulse") or "").strip()
+        pulse_v = int(pulse_raw) if pulse_raw else None
+        bid = longevity.add_blood_pressure(conn, user_id, local_date, sys_v, dia_v, pulse=pulse_v, note=note)
+    except (TypeError, ValueError) as error:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return _redirect_back(request, payload, "/trends#biomarkers", str(error))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": bid, "latest_bp": longevity.latest_blood_pressure(conn, user_id)})
+    return _redirect_back(request, payload, "/trends#biomarkers", "Tension artérielle enregistrée.")
+
+
+@app.post("/api/joints/set")
+async def api_joints_set(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    joint_key = str(payload.get("joint_key") or "").strip()
+    note = str(payload.get("note") or "").strip()
+    try:
+        severity = int(payload.get("severity") if payload.get("severity") is not None else 0)
+        status = joint_prehab.set_joint(conn, user_id, date, joint_key, severity, note=note)
+    except (TypeError, ValueError) as error:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return _redirect_back(request, payload, "/muscles#joints", str(error))
+    desk_h = int(db.get_setting(conn, user_id, "desk_hours_default") or 8)
+    prehab = joint_prehab.build_prehab_routine(status, desk_h)
+    brain = coach_brain.compute(conn, user_id, date)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "status": status, "prehab": prehab, "brain": brain})
+    return _redirect_back(request, payload, "/muscles#joints", "État articulaire mis à jour.")
+
+
+@app.post("/api/joints/form-cue")
+async def api_joints_form_cue(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    payload = await _read_payload(request)
+    exercise_key = str(payload.get("exercise_key") or "").strip()
+    cue = str(payload.get("cue") or "").strip()
+    if not exercise_key or not cue:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Exercice et repère requis."}, status_code=400)
+        return _redirect_back(request, payload, "/muscles#form-cues", "Exercice et repère requis.")
+    joint_prehab.set_form_cue(conn, user_id, exercise_key, cue)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "form_cues": joint_prehab.list_form_cues(conn, user_id)})
+    return _redirect_back(request, payload, "/muscles#form-cues", "Repère technique enregistré.")
+
+
+@app.post("/api/experiments/start")
+async def api_experiments_start(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    protocol_key = str(payload.get("protocol_key") or "").strip()
+    title = str(payload.get("title") or "").strip()
+    try:
+        target_days = int(payload.get("target_days") or 14)
+    except (TypeError, ValueError):
+        target_days = 14
+    if protocol_key and not title:
+        preset = next((p for p in experiments.PRESETS if p["key"] == protocol_key), None)
+        if preset:
+            title = preset["title"]
+            target_days = preset.get("target_days", target_days)
+    try:
+        exp_id = experiments.start_experiment(
+            conn, user_id, title, date, protocol_key=protocol_key, target_days=target_days,
+        )
+    except ValueError as error:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return _redirect_back(request, payload, "/trends#experiments", str(error))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": exp_id, "experiment": experiments.active_experiment(conn, user_id, date)})
+    return _redirect_back(request, payload, "/trends#experiments", "Expérience N=1 démarrée.")
+
+
+@app.post("/api/experiments/{exp_id}/log")
+async def api_experiments_log(request: Request, exp_id: int):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    adhered = _as_bool(payload.get("adhered", "1"))
+    note = str(payload.get("note") or "").strip()
+    try:
+        exp = experiments.log_day(conn, user_id, exp_id, date, adhered=adhered, note=note)
+    except ValueError as error:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return _redirect_back(request, payload, "/trends#experiments", str(error))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "experiment": exp})
+    return _redirect_back(request, payload, "/trends#experiments", "Jour enregistré.")
+
+
+@app.post("/api/experiments/{exp_id}/graduate")
+async def api_experiments_graduate(request: Request, exp_id: int):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = today_str(conn, user_id)
+    payload = await _read_payload(request)
+    try:
+        res = experiments.graduate_experiment(conn, user_id, exp_id, date)
+    except ValueError as error:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        return _redirect_back(request, payload, "/trends#experiments", str(error))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, **res, "playbook": experiments.list_playbook(conn, user_id)})
+    return _redirect_back(request, payload, "/trends#experiments", "Expérience graduée vers le Playbook.")
+
+
+@app.post("/api/playbook/{rule_id}/delete")
+async def api_playbook_delete(request: Request, rule_id: int):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    payload = await _read_payload(request)
+    deleted = experiments.delete_playbook_rule(conn, user_id, rule_id)
+    if _wants_json(request):
+        return JSONResponse({"ok": deleted})
+    return _redirect_back(request, payload, "/trends#experiments")
+
 

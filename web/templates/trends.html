@@ -1,6 +1,258 @@
 {% extends "base.html" %}
-{% block title %}Biométrie - Smart Coach{% endblock %}
+{% block title %}Santé &amp; Labo - Smart Coach{% endblock %}
 {% block content %}
+
+{% if brain is defined and brain %}
+{% set bs = brain.get('storm', {}) %}
+{% set cir = brain.get('circadian', {}) %}
+<!-- Storm Shield, Cognitive Load & Circadian Drift -->
+<section class="lm-plane p-5 space-y-4" id="storm">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <p class="caption">Bouclier Tempête &amp; Charge Mentale</p>
+      <h1 class="text-base font-semibold mt-0.5">
+        Mode actif : <span style="color: var(--{{ 'coral' if bs.get('mode') == 'illness' else 'amber' if bs.get('mode') == 'cognitive' else 'jade' }});">
+          {{ 'Maladie / Repos immunitaire' if bs.get('mode') == 'illness' else 'Surcharge cognitive' if bs.get('mode') == 'cognitive' else 'Nominal' }}
+        </span>
+      </h1>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <span class="sc-badge num" style="background: var(--well); color: var(--text-secondary);">Jokers série : {{ bs.get('streak_freezes', 2) }}</span>
+      <a href="/rapport-medical" class="lm-pill-btn text-xs">{{ icon('printer', 13) }} Rapport médical A4</a>
+    </div>
+  </div>
+
+  <form method="post" action="/api/brain/signals" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs">
+    <input type="hidden" name="next" value="/trends#storm">
+    <label class="block">Mode Bouclier
+      <select name="storm_mode" class="mt-1 w-full rounded-xl border px-2.5 py-2 text-xs" style="border-color: var(--border); background: var(--well);">
+        <option value="normal" {{ 'selected' if bs.get('mode') == 'normal' }}>Normal (nominal)</option>
+        <option value="cognitive" {{ 'selected' if bs.get('mode') == 'cognitive' }}>Cognitif (réunions / stress)</option>
+        <option value="illness" {{ 'selected' if bs.get('mode') == 'illness' }}>Maladie (joker série + calories)</option>
+      </select>
+    </label>
+    <label class="block">Heures de réunion (auj.)
+      <input type="number" name="meeting_hours" min="0" max="14" value="{{ bs.get('meeting_hours', 2) }}"
+             class="mt-1 w-full rounded-xl border px-2.5 py-2 text-xs num" style="border-color: var(--border); background: var(--well);">
+    </label>
+    <label class="block">Heures assis / bureau
+      <input type="number" name="desk_hours" min="0" max="16" value="{{ brain.get('activity', {}).get('desk_hours', 8) }}"
+             class="mt-1 w-full rounded-xl border px-2.5 py-2 text-xs num" style="border-color: var(--border); background: var(--well);">
+    </label>
+    <label class="block">Décalage &amp; Rythme
+      <select name="tz_preset" class="mt-1 w-full rounded-xl border px-2.5 py-2 text-xs" style="border-color: var(--border); background: var(--well);">
+        {% for k, item in cir.get('presets', {}).items() %}
+        <option value="{{ k }}" {{ 'selected' if cir.get('preset') == k }}>{{ item.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="btn btn-primary btn-sm justify-center">Mettre à jour</button>
+  </form>
+
+  <div class="grid grid-cols-3 gap-2 text-xs">
+    {% for r in bs.get('return_ramp', []) %}
+    <div class="sc-tile px-3 py-2 flex items-center justify-between gap-2">
+      <span class="num font-semibold" style="color: var(--jade);">{{ r.day }}</span>
+      <span style="color: var(--text-secondary);">{{ r.label }}</span>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<!-- Lab Biomarker & Blood Pressure Vault -->
+<section class="lm-plane p-5 space-y-4" id="biomarkers">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <p class="caption">Coffre Biomarqueurs &amp; Tension Artérielle</p>
+      <h2 class="text-base font-semibold mt-0.5">Prises de sang · plages optimales longévité</h2>
+    </div>
+    <a href="/rapport-medical" class="btn btn-sm">{{ icon('printer', 13) }} Exporter pour le médecin</a>
+  </div>
+
+  <div class="sc-grid-2 items-start">
+    <div class="space-y-3">
+      {% if biomarkers is defined and biomarkers %}
+      <ul class="space-y-2.5">
+        {% for m in biomarkers %}
+        <li class="sc-tile p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <div>
+              <strong>{{ m.name }}</strong>
+              <span class="num ml-1.5" style="color: var(--{{ 'good' if m.in_optimal else 'warning' if m.opt_low is not none else 'text-primary' }});">{{ m.value }} {{ m.unit }}</span>
+              {% if m.delta is not none %}<span class="num ml-1" style="color: var(--muted);">({{ '%+g'|format(m.delta) }})</span>{% endif %}
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="num text-[11px]" style="color: var(--muted);">{{ m.local_date }}</span>
+              <form method="post" action="/api/longevity/biomarkers/{{ m.id }}/delete">
+                <input type="hidden" name="next" value="/trends#biomarkers">
+                <button type="submit" class="text-[11px] bg-transparent border-0 cursor-pointer" style="color: var(--muted);" title="Supprimer">✕</button>
+              </form>
+            </div>
+          </div>
+          {% if m.opt_left_pct is not none %}
+          <div class="lm-range-bar">
+            <div class="lm-range-opt" style="left: {{ m.opt_left_pct }}%; width: {{ m.opt_width_pct }}%;"></div>
+            <div class="lm-range-dot" style="left: {{ m.cur_pct }}%; background: var(--{{ 'good' if m.in_optimal else 'warning' }});"></div>
+          </div>
+          <p class="text-[11px] num" style="color: var(--muted);">Optimal : {{ m.opt_low }} – {{ m.opt_high }} {{ m.unit }}</p>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-xs sc-tile p-4" style="color: var(--muted);">Aucun biomarqueur enregistré pour l'instant (ApoB, HbA1c, Vitamine D, Ferritine, hs-CRP…).</p>
+      {% endif %}
+
+      <form method="post" action="/api/longevity/biomarkers" class="sc-tile p-3.5 grid sm:grid-cols-6 gap-2 items-end text-xs">
+        <input type="hidden" name="next" value="/trends#biomarkers">
+        <label class="sm:col-span-2 block">Préréglage
+          <select id="bio-preset" name="marker_key" class="mt-1 w-full rounded-xl border px-2 py-1.5" style="border-color: var(--border); background: var(--surface-top);">
+            <option value="">Libre / personnalisé</option>
+            {% if marker_presets is defined %}
+            {% for mk, mp in marker_presets.items() %}
+            <option value="{{ mk }}" data-name="{{ mp.name }}" data-unit="{{ mp.unit }}" data-low="{{ mp.opt_low }}" data-high="{{ mp.opt_high }}">{{ mp.name }} ({{ mp.unit }})</option>
+            {% endfor %}
+            {% endif %}
+          </select>
+        </label>
+        <label class="sm:col-span-2 block">Nom
+          <input id="bio-name" type="text" name="name" required placeholder="ApoB" class="mt-1 w-full rounded-xl border px-2 py-1.5" style="border-color: var(--border); background: var(--surface-top);">
+        </label>
+        <label class="block">Valeur
+          <input type="number" step="0.01" name="value" required placeholder="74" class="mt-1 w-full rounded-xl border px-2 py-1.5 num" style="border-color: var(--border); background: var(--surface-top);">
+        </label>
+        <label class="block">Unité
+          <input id="bio-unit" type="text" name="unit" placeholder="mg/dL" class="mt-1 w-full rounded-xl border px-2 py-1.5" style="border-color: var(--border); background: var(--surface-top);">
+        </label>
+        <input id="bio-low" type="hidden" name="opt_low">
+        <input id="bio-high" type="hidden" name="opt_high">
+        <button type="submit" class="sm:col-span-6 btn btn-primary btn-sm justify-center">Ajouter le biomarqueur</button>
+      </form>
+    </div>
+
+    <div class="space-y-3">
+      <div class="sc-tile p-4 space-y-1.5">
+        <p class="caption">Tension Artérielle</p>
+        {% if latest_bp is defined and latest_bp %}
+        <div class="flex items-baseline justify-between gap-2">
+          <p class="lm-hero-num text-2xl">{{ latest_bp.systolic }} / {{ latest_bp.diastolic }} <span class="text-xs font-normal" style="color: var(--muted);">mmHg</span></p>
+          <span class="sc-badge" style="background: var(--{{ latest_bp.tone }}-soft); color: var(--{{ latest_bp.tone }});">{{ latest_bp.status_fr }}</span>
+        </div>
+        <p class="text-xs num" style="color: var(--muted);">{{ latest_bp.local_date }}{% if latest_bp.pulse %} · {{ latest_bp.pulse }} bpm{% endif %}</p>
+        {% else %}
+        <p class="text-xs" style="color: var(--muted);">Aucune mesure enregistrée.</p>
+        {% endif %}
+      </div>
+      <form method="post" action="/api/longevity/bp" class="sc-tile p-3.5 grid grid-cols-3 gap-2 items-end text-xs">
+        <input type="hidden" name="next" value="/trends#biomarkers">
+        <label class="block">Systolique
+          <input type="number" name="systolic" min="70" max="240" required placeholder="118" class="mt-1 w-full rounded-xl border px-2 py-1.5 num" style="border-color: var(--border); background: var(--surface-top);">
+        </label>
+        <label class="block">Diastolique
+          <input type="number" name="diastolic" min="40" max="140" required placeholder="74" class="mt-1 w-full rounded-xl border px-2 py-1.5 num" style="border-color: var(--border); background: var(--surface-top);">
+        </label>
+        <label class="block">Pouls (opt.)
+          <input type="number" name="pulse" min="30" max="200" placeholder="54" class="mt-1 w-full rounded-xl border px-2 py-1.5 num" style="border-color: var(--border); background: var(--surface-top);">
+        </label>
+        <button type="submit" class="col-span-3 btn btn-sm justify-center">Enregistrer la tension</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- N=1 Self-Experiments & Personal Playbook -->
+<section class="lm-plane p-5 space-y-4" id="experiments">
+  <div>
+    <p class="caption">Expériences N=1 &amp; Playbook Personnel</p>
+    <h2 class="text-base font-semibold mt-0.5">Tester un protocole sur 14 jours et conserver uniquement ce qui fonctionne</h2>
+  </div>
+  <div class="sc-grid-2 items-start">
+    <div class="space-y-3">
+      {% if active_exp is defined and active_exp %}
+      <div class="sc-tile p-4 space-y-3" style="border-color: color-mix(in srgb, var(--jade) 40%, var(--border));">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <p class="caption" style="color: var(--jade);">Protocole en cours · J{{ active_exp.day_num }} / {{ active_exp.target_days }}</p>
+            <h3 class="text-sm font-semibold mt-0.5">{{ active_exp.title }}</h3>
+          </div>
+          <span class="sc-badge num" style="background: var(--well); color: var(--text-secondary);">{{ active_exp.adhered_days }} j respectés</span>
+        </div>
+        <div class="grid grid-cols-3 gap-2 text-xs">
+          {% for met in active_exp.metrics %}
+          <div class="p-2 rounded-xl" style="background: var(--surface-top);">
+            <p class="text-[11px]" style="color: var(--muted);">{{ met.label }}</p>
+            <p class="num font-semibold mt-0.5">{{ met.during if met.during is not none else '–' }} {{ met.unit }}</p>
+            {% if met.delta is not none %}<p class="num text-[11px]" style="color: var(--jade);">{{ '%+g'|format(met.delta) }} vs avant</p>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <form method="post" action="/api/experiments/{{ active_exp.id }}/log">
+            <input type="hidden" name="adhered" value="1">
+            <input type="hidden" name="next" value="/trends#experiments">
+            <button type="submit" class="btn btn-primary btn-sm">Respecté aujourd'hui</button>
+          </form>
+          <form method="post" action="/api/experiments/{{ active_exp.id }}/log">
+            <input type="hidden" name="adhered" value="0">
+            <input type="hidden" name="next" value="/trends#experiments">
+            <button type="submit" class="btn btn-sm">Écart aujourd'hui</button>
+          </form>
+          <form method="post" action="/api/experiments/{{ active_exp.id }}/graduate">
+            <input type="hidden" name="next" value="/trends#experiments">
+            <button type="submit" class="lm-pill-btn text-xs">Graduer au Playbook</button>
+          </form>
+        </div>
+      </div>
+      {% else %}
+      <div class="space-y-2">
+        <p class="text-xs" style="color: var(--muted);">Choisis un protocole rapide (14 jours) ou crée le tien :</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {% for ep in (exp_presets if exp_presets is defined else []) %}
+          <form method="post" action="/api/experiments/start">
+            <input type="hidden" name="protocol_key" value="{{ ep.key }}">
+            <input type="hidden" name="target_days" value="{{ ep.target_days }}">
+            <input type="hidden" name="next" value="/trends#experiments">
+            <button type="submit" class="w-full text-left sc-tile sc-tile-hover p-3 cursor-pointer">
+              <p class="text-xs font-semibold">{{ ep.title }}</p>
+              <p class="text-[11px] mt-0.5" style="color: var(--muted);">{{ ep.hint }}</p>
+            </button>
+          </form>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      <form method="post" action="/api/experiments/start" class="flex gap-2 text-xs">
+        <input type="hidden" name="next" value="/trends#experiments">
+        <input type="text" name="title" required placeholder="Protocole personnalisé (ex. Zéro écran après 22h)"
+               class="flex-1 rounded-xl border px-3 py-1.5" style="border-color: var(--border); background: var(--well);">
+        <button type="submit" class="btn btn-sm">Lancer (14 j)</button>
+      </form>
+    </div>
+
+    <div class="sc-tile p-4 space-y-2.5">
+      <p class="caption">Mon Playbook Personnel (validés)</p>
+      {% if playbook is defined and playbook %}
+      <ul class="space-y-2 text-xs">
+        {% for rule in playbook %}
+        <li class="flex items-start justify-between gap-2 pb-1.5" style="border-bottom: 1px solid var(--border);">
+          <div>
+            <p class="font-semibold">{{ rule.rule }}</p>
+            <p style="color: var(--jade);">{{ rule.impact }} <span style="color: var(--muted);">· {{ rule.source }}</span></p>
+          </div>
+          <form method="post" action="/api/playbook/{{ rule.id }}/delete">
+            <input type="hidden" name="next" value="/trends#experiments">
+            <button type="submit" class="text-[11px] bg-transparent border-0 cursor-pointer" style="color: var(--muted);" title="Retirer">✕</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-xs" style="color: var(--muted);">Les protocoles N=1 gradués s'archivent ici automatiquement.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
 
 <!-- 2-Col Clean Grid of the 6 Core 30-Day Biometric Charts (all #anchors preserved) -->
 <div class="sc-grid-2">
@@ -199,6 +451,20 @@
       scales: { x: { stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 6 } },
                 y: { stacked: true, grid: { color: grid } },
                 y1: { position: 'right', grid: { display: false }, suggestedMin: 0, suggestedMax: 100 } } },
+  });
+
+  const preset = document.getElementById('bio-preset');
+  preset?.addEventListener('change', () => {
+    const opt = preset.selectedOptions[0];
+    if (!opt || !opt.value) return;
+    const n = document.getElementById('bio-name');
+    const u = document.getElementById('bio-unit');
+    const lo = document.getElementById('bio-low');
+    const hi = document.getElementById('bio-high');
+    if (n) n.value = opt.dataset.name || '';
+    if (u) u.value = opt.dataset.unit || '';
+    if (lo) lo.value = opt.dataset.low || '';
+    if (hi) hi.value = opt.dataset.high || '';
   });
 })();
 </script>

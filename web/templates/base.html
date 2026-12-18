@@ -19,7 +19,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{% block title %}Smart Coach{% endblock %}</title>
 <link rel="manifest" href="/static/manifest.json">
-<meta name="theme-color" content="#0A0B0E">
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Smart Coach">
 <link rel="icon" href="/static/icon-192.png" type="image/png">
@@ -33,16 +33,17 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 {% block head %}{% endblock %}
 </head>
-<body class="min-h-screen flex flex-col">
+<body class="min-h-screen flex flex-col" data-screen="{{ active_pillar or 'today' }}">
+  <div class="lm-zenith" aria-hidden="true"></div>
   {% if false %}{% block container %}max-w-7xl{% endblock %}{% endif %}
   {% set path = request.url.path %}
 
   <!-- DESKTOP FLOATING TOP PILL DOCK -->
   <header class="sc-top-bar">
-    <div class="{{ self.container() }} mx-auto h-full px-5 flex items-center justify-between gap-4">
-      <div class="flex items-center gap-3 shrink-0 min-w-0">
-        <a href="/" class="flex items-center gap-2.5 shrink-0">
-          <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <div class="{{ self.container() }} mx-auto h-full px-5 flex items-center justify-between gap-3 relative z-10">
+      <div class="flex items-center gap-2.5 shrink-0 min-w-0">
+        <a href="/" class="flex items-center gap-2 shrink-0">
+          <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
             <rect width="32" height="32" rx="10" style="fill: var(--accent);"/>
             <path d="M17.5 6.5L9.5 17.5H15.5L14.5 25.5L22.5 14.5H16.5L17.5 6.5Z" style="fill: var(--on-accent);"/>
           </svg>
@@ -70,13 +71,25 @@
 
       <div class="flex items-center gap-1.5 shrink-0">
         {% if request.session.get("user_id") %}
+        <button type="button" id="lm-trust-btn" data-trust-open class="sc-pill-btn sc-pill-btn-sm"
+                title="Transparence, calculs déterministes et journal des adaptations">
+          <span class="w-1.5 h-1.5 rounded-full" style="background: var(--{{ 'amber' if top_brain.get('sport', {}).get('pending_sync') else 'good' }});"></span>
+          <span class="hidden xl:inline">Fiable</span>
+          {% if top_brain.get('confidence_pct') is not none %}<span class="num">{{ top_brain.get('confidence_pct') }}%</span>{% endif %}
+        </button>
+        <button type="button" id="lm-capture-btn" data-capture-open class="sc-pill-btn sc-pill-btn-sm"
+                title="Capture rapide 2 s (eau, café, pas, articulation, stress)">
+          {{ icon('zap', 13) }}
+          <span class="hidden lg:inline">Capture</span>
+        </button>
         <button type="button" data-assistant-open class="sc-pill-btn sc-pill-btn-sm"
+                style="background: var(--text-primary); color: var(--bg-0); border-color: transparent;"
                 aria-label="{{ 'Demander au coach' if assistant.lang != 'en' else 'Ask the coach' }}"
                 title="{{ 'Demander au coach' if assistant.lang != 'en' else 'Ask the coach' }} (⌘K)">
           {{ icon('sparkles', 14) }}
           <span>Coach</span>
-          <span class="text-[11px] px-1.5 py-0.5 rounded-full num hidden lg:inline"
-                style="background: var(--surface-top); color: var(--muted);">⌘K</span>
+          <span class="text-[11px] px-1.5 py-0.5 rounded-full num hidden xl:inline"
+                style="background: rgba(128,128,128,0.22); color: inherit;">⌘K</span>
         </button>
         {% endif %}
         {% if show_messages %}
@@ -100,7 +113,7 @@
         {% if request.session.get("username") %}
         <form method="post" action="/logout" class="inline-flex">
           <button type="submit" class="sc-pill-btn sc-pill-btn-sm" title="Se déconnecter ({{ request.session.get('username') }})">
-            <span class="hidden xl:inline">{{ request.session.get("username") }}</span>
+            <span class="hidden 2xl:inline">{{ request.session.get("username") }}</span>
             {{ icon("log-out", 14) }}
           </button>
         </form>
@@ -110,7 +123,7 @@
   </header>
 
   <!-- MOBILE HEADER -->
-  <header class="sc-mobile-bar items-center justify-between gap-2 px-4 shrink-0">
+  <header class="sc-mobile-bar items-center justify-between gap-2 px-4 shrink-0 relative z-10">
     <div class="flex items-center gap-2 min-w-0">
       <a href="/" class="flex items-center gap-2 min-w-0">
         <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0">
@@ -119,7 +132,12 @@
         </svg>
         <span class="font-semibold text-sm sc-display truncate">Smart Coach</span>
       </a>
-      {% if top_readiness and top_readiness.score is not none %}
+      {% if top_brain.get('readiness') is not none %}
+      <button type="button" data-trust-open class="text-xs px-2 py-0.5 rounded-full font-semibold num border-0 cursor-pointer"
+            style="background: var(--good-soft); color: var(--good);">
+        {{ top_brain.get('readiness') }}
+      </button>
+      {% elif top_readiness and top_readiness.score is not none %}
       <span class="text-xs px-2 py-0.5 rounded-full font-semibold num"
             style="background: var(--{{ top_readiness.tone }}-soft, var(--well)); color: var(--{{ top_readiness.tone }});">
         {{ top_readiness.score }}
@@ -128,6 +146,9 @@
     </div>
     <div class="flex items-center gap-1.5 shrink-0">
       {% if request.session.get("user_id") %}
+      <button type="button" data-capture-open class="sc-icon-btn" aria-label="Capture rapide" title="Capture rapide">
+        {{ icon('zap', 15) }}
+      </button>
       <button type="button" data-assistant-open class="sc-pill-btn sc-pill-btn-sm">
         {{ icon('sparkles', 13) }} <span>Coach</span>
       </button>
@@ -140,7 +161,14 @@
 
   <!-- MOBILE UTILITY SHEET -->
   <div id="mob-sheet" class="sc-bento p-2 space-y-1 hidden"
-       style="position: fixed; top: 62px; right: 14px; width: 220px; z-index: 48; box-shadow: var(--pop-shadow); background: var(--surface-1-solid);">
+       style="position: fixed; top: 62px; right: 14px; width: 230px; z-index: 48; box-shadow: var(--pop-shadow); background: var(--surface-1-solid);">
+    {% if request.session.get("user_id") %}
+    <button type="button" data-trust-open
+            class="w-full text-left px-3 py-2 rounded-xl text-sm font-medium sc-tile-hover flex items-center gap-2.5 bg-transparent border-none cursor-pointer"
+            style="color: var(--good);">
+      {{ icon('shield', 15) }} Calculs &amp; Fiabilité ({{ top_brain.get('confidence_pct', 0) }}%)
+    </button>
+    {% endif %}
     {% if show_messages %}
     <a href="/messages" class="w-full px-3 py-2 rounded-xl text-sm font-medium sc-tile-hover flex items-center gap-2.5 {{ 'font-semibold' if path == '/messages' }}">
       {{ icon('mail', 15) }} Messages
@@ -173,11 +201,11 @@
 
   <!-- PILLAR SUB-NAV + MAIN CONTENT -->
   {% if active_subtabs %}
-  <div class="{{ self.container() }} mx-auto w-full px-4 sm:px-6 pt-5">
+  <div class="{{ self.container() }} mx-auto w-full px-4 sm:px-6 pt-5 relative z-10">
     {% include "_subnav.html" %}
   </div>
   {% endif %}
-  <main class="{{ self.container() }} mx-auto w-full px-4 sm:px-6 pt-5 pb-28 md:pb-12 space-y-5 flex-1">
+  <main class="{{ self.container() }} mx-auto w-full px-4 sm:px-6 pt-5 pb-28 md:pb-12 space-y-5 flex-1 relative z-10">
     {% block content %}{% endblock %}
   </main>
 
@@ -281,7 +309,7 @@
         const isDark = theme === 'dark';
         if (sunIcon) sunIcon.style.display = isDark ? 'none' : '';
         if (moonIcon) moonIcon.style.display = isDark ? '' : 'none';
-        if (metaTheme) metaTheme.content = isDark ? '#0A0B0E' : '#F5F5F3';
+        if (metaTheme) metaTheme.content = isDark ? '#000000' : '#FBFBFD';
         window.scApplyChartTheme();
         window.dispatchEvent(new CustomEvent('sc:themechange', { detail: { theme } }));
       };
@@ -447,6 +475,227 @@
       flush();
     })();
   </script>
+
+  {% if request.session.get("user_id") %}
+  <!-- DETERMINISTIC TRUST & LIVE ADAPTATION AUDIT DRAWER -->
+  <div id="lm-trust-backdrop" class="sc-backdrop"></div>
+  <aside id="lm-trust-drawer" class="sc-drawer" role="dialog" aria-modal="true" aria-labelledby="lm-trust-title">
+    <header class="flex items-center justify-between gap-2 px-5 h-16 shrink-0" style="border-bottom: 1px solid var(--border);">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style="background: var(--good-soft); color: var(--good);">
+          {{ icon('shield', 18) }}
+        </div>
+        <div class="min-w-0">
+          <h2 id="lm-trust-title" class="text-sm font-semibold leading-tight">Calculs Déterministes &amp; Fiabilité</h2>
+          <p class="text-xs leading-tight truncate" style="color: var(--muted);">Formules auditables · aucune boîte noire</p>
+        </div>
+      </div>
+      <button type="button" id="lm-trust-close" class="btn btn-sm">Fermer</button>
+    </header>
+    <div class="flex-1 overflow-y-auto p-5 space-y-5">
+      {% set b = top_brain or {} %}
+      <section class="sc-tile p-4 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <p class="caption">Score Préparation du jour</p>
+          <span class="lm-hero-num text-2xl" style="color: var(--good);">{{ b.get('readiness', '—') }}<span class="text-xs font-normal" style="color: var(--muted);"> / 100</span></span>
+        </div>
+        <div class="divide-y text-xs" style="border-color: var(--border);">
+          {% for row in b.get('breakdown', []) %}
+          <div class="py-1.5 flex items-center justify-between gap-2" style="border-color: var(--border);">
+            <span style="color: var(--text-secondary);">{{ row.label }}</span>
+            <span class="num font-semibold" style="color: {{ 'var(--good)' if row.delta > 0 else 'var(--critical)' if row.delta < 0 else 'var(--text-primary)' }};">
+              {{ '+' if row.delta > 0 and not loop.first else '' }}{{ row.delta }} pts
+            </span>
+          </div>
+          {% else %}
+          <p class="text-xs py-1" style="color: var(--muted);">En attente de signaux matinaux.</p>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="sc-tile p-4 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <p class="caption">Garde-fou TDEE Réel</p>
+          <span class="sc-badge num" style="background: var(--{{ 'good' if not b.get('tdee_locked', True) else 'warning' }}-soft); color: var(--{{ 'good' if not b.get('tdee_locked', True) else 'warning' }});">
+            {{ b.get('confidence_pct', 0) }} % · {{ 'Déverrouillé' if not b.get('tdee_locked', True) else 'Verrouillé (< 75 %)' }}
+          </span>
+        </div>
+        <p class="text-xs" style="color: var(--text-secondary);">
+          Les cibles caloriques automatiques exigent au moins 75 % de couverture sur pesées EWMA et repas sur 30 jours.
+        </p>
+      </section>
+
+      {% set ps = b.get('sport', {}).get('pending_sync') %}
+      {% if ps %}
+      <section class="sc-tile p-4 space-y-2.5" style="border-color: color-mix(in srgb, var(--amber) 45%, transparent);">
+        <div class="flex items-center justify-between gap-2">
+          <p class="caption" style="color: var(--amber);">Adaptation proposée (Montre / Plan)</p>
+        </div>
+        <p class="text-xs font-medium">{{ ps.before }} → <strong style="color: var(--jade);">{{ ps.after }}</strong></p>
+        <p class="text-xs" style="color: var(--muted);">{{ ps.reason }}</p>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <form method="post" action="/api/brain/approve-sync">
+            <input type="hidden" name="sync_key" value="{{ ps.key }}">
+            <input type="hidden" name="next" value="{{ request.url.path }}">
+            <button type="submit" class="btn btn-primary btn-sm">{{ icon('check', 13) }} Approuver</button>
+          </form>
+          {% if ps.undo_kind %}
+          <form method="post" action="/api/brain/override">
+            <input type="hidden" name="undo_kind" value="{{ ps.undo_kind }}">
+            <input type="hidden" name="next" value="{{ request.url.path }}">
+            <button type="submit" class="btn btn-sm">{{ icon('undo', 13) }} Garder le plan initial</button>
+          </form>
+          {% endif %}
+        </div>
+      </section>
+      {% endif %}
+
+      <section class="space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <p class="caption">Journal des adaptations</p>
+          {% if b.get('overrides') %}
+          <form method="post" action="/api/brain/overrides/clear">
+            <input type="hidden" name="next" value="{{ request.url.path }}">
+            <button type="submit" class="text-xs underline bg-transparent border-0 cursor-pointer" style="color: var(--accent-text);">Réactiver protections</button>
+          </form>
+          {% endif %}
+        </div>
+        {% for item in b.get('adapt_log', []) %}
+        <div class="sc-tile p-3 flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold">{{ item.trigger_label }}</p>
+            <p class="text-xs mt-0.5" style="color: var(--text-secondary);">{{ item.effects }}</p>
+            <p class="text-[11px] mt-0.5 num" style="color: var(--muted);">{{ item.local_date }}</p>
+          </div>
+          {% if item.undo_kind %}
+          <form method="post" action="/api/brain/override" class="shrink-0">
+            <input type="hidden" name="undo_kind" value="{{ item.undo_kind }}">
+            <input type="hidden" name="next" value="{{ request.url.path }}">
+            <button type="submit" class="btn btn-sm">{{ icon('undo', 12) }} Annuler</button>
+          </form>
+          {% endif %}
+        </div>
+        {% else %}
+        <p class="text-xs" style="color: var(--muted);">Aucune adaptation enregistrée récemment.</p>
+        {% endfor %}
+      </section>
+    </div>
+  </aside>
+
+  <!-- 2-SECOND QUICK CAPTURE MODAL -->
+  <div id="lm-capture-backdrop" class="lm-modal-backdrop hidden"></div>
+  <section id="lm-capture-modal" class="lm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="lm-capture-title">
+    <div class="flex items-center justify-between gap-2 pb-3" style="border-bottom: 1px solid var(--border);">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl flex items-center justify-center" style="background: var(--jade-soft); color: var(--jade);">
+          {{ icon('zap', 16) }}
+        </div>
+        <div>
+          <h2 id="lm-capture-title" class="text-sm font-semibold">Capture rapide (2 secondes)</h2>
+          <p class="text-xs" style="color: var(--muted);">Mise à jour immédiate du coach en langage naturel</p>
+        </div>
+      </div>
+      <button type="button" id="lm-capture-close" class="btn btn-sm">Fermer</button>
+    </div>
+
+    <form id="lm-capture-form" method="post" action="/api/quick-capture" class="mt-3 space-y-3">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div class="flex gap-2">
+        <input type="text" id="lm-capture-input" name="text" required autocomplete="off"
+               placeholder="Ex : eau 500ml, café 14h30, genou gauche 2, réunion 5h, malade…"
+               class="sc-input flex-1 rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border-strong); background: var(--well); color: var(--text-primary);">
+        <button type="submit" class="btn btn-primary shrink-0">Appliquer</button>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        {% for preset in ['eau 500ml', 'café 14h30', 'pas 2000', 'genou gauche 2', 'réunion 5h', 'stress 7', 'malade'] %}
+        <button type="button" data-capture-preset="{{ preset }}" class="lm-pill-btn text-xs">{{ preset }}</button>
+        {% endfor %}
+      </div>
+    </form>
+
+    {% if recent_captures %}
+    <div class="mt-4 pt-3 space-y-1.5" style="border-top: 1px solid var(--border);">
+      <p class="caption">Dernières captures</p>
+      {% for cap in recent_captures[:4] %}
+      <div class="flex items-center justify-between gap-2 text-xs py-1">
+        <span class="truncate">{{ cap.summary or cap.raw_text }}</span>
+        <span class="num shrink-0" style="color: var(--muted);">{{ cap.source }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="mt-3 pt-2 flex items-center justify-between text-xs" style="border-top: 1px solid var(--border); color: var(--muted);">
+      <span>Webhook HTTP Shortcuts / Android disponible</span>
+      <a href="/settings#quick-capture" class="underline" style="color: var(--accent-text);">Configurer le jeton</a>
+    </div>
+  </section>
+
+  <script>
+    (() => {
+      const setupOverlay = (openAttr, modalId, backdropId, closeId, focusId) => {
+        const modal = document.getElementById(modalId);
+        const back = document.getElementById(backdropId);
+        const closeBtn = document.getElementById(closeId);
+        if (!modal || !back) return;
+        const isDrawer = modal.classList.contains('sc-drawer');
+        const setOpen = (open) => {
+          if (isDrawer) {
+            modal.classList.toggle('is-open', open);
+            back.classList.toggle('is-open', open);
+          } else {
+            modal.classList.toggle('hidden', !open);
+            back.classList.toggle('hidden', !open);
+          }
+          if (open && focusId) {
+            setTimeout(() => document.getElementById(focusId)?.focus(), 40);
+          }
+        };
+        document.querySelectorAll('[' + openAttr + ']').forEach((el) => {
+          el.addEventListener('click', () => setOpen(true));
+        });
+        back.addEventListener('click', () => setOpen(false));
+        closeBtn?.addEventListener('click', () => setOpen(false));
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') setOpen(false);
+        });
+      };
+      setupOverlay('data-trust-open', 'lm-trust-drawer', 'lm-trust-backdrop', 'lm-trust-close');
+      setupOverlay('data-capture-open', 'lm-capture-modal', 'lm-capture-backdrop', 'lm-capture-close', 'lm-capture-input');
+
+      const capForm = document.getElementById('lm-capture-form');
+      const capInput = document.getElementById('lm-capture-input');
+      document.querySelectorAll('[data-capture-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!capInput) return;
+          capInput.value = btn.dataset.capturePreset || '';
+          capInput.focus();
+        });
+      });
+      capForm?.addEventListener('submit', async (e) => {
+        if (!window.fetch || !capInput?.value.trim()) return;
+        e.preventDefault();
+        try {
+          const res = await fetch('/api/quick-capture', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ text: capInput.value.trim() }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            if (window.scToast) window.scToast(data.capture?.summary || 'Capture enregistrée');
+            setTimeout(() => location.reload(), 350);
+          } else {
+            capForm.submit();
+          }
+        } catch (err) {
+          capForm.submit();
+        }
+      });
+    })();
+  </script>
+  {% endif %}
+
   {% if request.session.get("user_id") %}{% include "_assistant.html" %}{% endif %}
   {% block scripts %}{% endblock %}
 </body>

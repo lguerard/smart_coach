@@ -1,6 +1,78 @@
 {% extends "base.html" %}
-{% block title %}Poids &amp; Bilan - Smart Coach{% endblock %}
+{% block title %}Poids &amp; Métabolisme - Smart Coach{% endblock %}
 {% block content %}
+
+{% if tdee is defined and tdee %}
+<section class="lm-plane p-5 sm:p-6 space-y-4" id="true-tdee">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <p class="caption">Métabolisme Adaptatif · True TDEE Engine</p>
+      <h1 class="text-base sm:text-lg font-semibold mt-0.5">
+        TDEE Réel {% if tdee.true_tdee_kcal %}<span class="num" style="color: var(--jade);">{{ tdee.true_tdee_kcal }} kcal/j</span>{% else %}<span style="color: var(--muted);">En calibrage</span>{% endif %}
+        {% if tdee.watch_tdee_kcal %}<span class="text-xs font-normal num ml-1.5" style="color: var(--muted);">(Montre : {{ tdee.watch_tdee_kcal }} kcal{% if tdee.sensor_gap_kcal is not none %} · écart {{ '%+d'|format(tdee.sensor_gap_kcal) }}{% endif %})</span>{% endif %}
+      </h1>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <span class="sc-badge num" style="background: var(--{{ 'good' if not tdee.locked else 'warning' }}-soft); color: var(--{{ 'good' if not tdee.locked else 'warning' }});">
+        Confiance {{ tdee.confidence_pct }} % · {{ 'Déverrouillé' if not tdee.locked else 'Garde-fou < 75 %' }}
+      </span>
+      {% if tdee.manual_offset_kcal %}
+      <span class="sc-badge num" style="background: var(--cobalt-soft); color: var(--cobalt);">
+        Offset cible : {{ '%+d'|format(tdee.manual_offset_kcal) }} kcal
+      </span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+    <div class="sc-tile p-3">
+      <p class="caption">Tendance EWMA (30 j)</p>
+      <p class="font-semibold num text-sm mt-1">
+        {% if tdee.ewma_latest_kg is not none %}{{ ('%.1f'|format(tdee.ewma_latest_kg)) | replace('.', ',') }} kg{% else %}–{% endif %}
+        {% if tdee.ewma_delta_30d_kg is not none %}<span class="text-xs ml-1" style="color: var(--muted);">({{ ('%+.2f'|format(tdee.ewma_delta_30d_kg)) | replace('.', ',') }} kg)</span>{% endif %}
+      </p>
+    </div>
+    <div class="sc-tile p-3">
+      <p class="caption">Couverture 30 jours</p>
+      <p class="font-semibold num text-sm mt-1">{{ tdee.weigh_days_30d }} pesées · {{ tdee.food_days_30d }} repas</p>
+      <div class="h-1.5 rounded-full overflow-hidden mt-1.5" style="background: var(--well-hover);">
+        <div class="h-full rounded-full" style="width: {{ tdee.confidence_pct }}%; background: var(--{{ 'good' if not tdee.locked else 'warning' }});"></div>
+      </div>
+    </div>
+    <div class="sc-tile p-3">
+      <p class="caption">Delta NEAT (Pas)</p>
+      <p class="font-semibold num text-sm mt-1" style="color: var(--{{ 'good' if tdee.neat_delta_kcal >= 0 else 'amber' }});">{{ '%+d'|format(tdee.neat_delta_kcal) }} kcal</p>
+      <p class="text-[11px] num" style="color: var(--muted);">{{ tdee.steps_today }} pas aujourd'hui</p>
+    </div>
+    <div class="sc-tile p-3 space-y-1.5">
+      <p class="caption">Ajuster cible calorique</p>
+      <div class="flex flex-wrap gap-1">
+        {% for dkcal in (-100, 100, 150) %}
+        <form method="post" action="/api/tdee/apply">
+          <input type="hidden" name="delta_kcal" value="{{ dkcal }}">
+          <input type="hidden" name="force" value="1">
+          <input type="hidden" name="next" value="/progress#true-tdee">
+          <button type="submit" class="lm-pill-btn text-[11px]" style="min-height: 26px;">{{ '%+d'|format(dkcal) }}</button>
+        </form>
+        {% endfor %}
+        {% if tdee.manual_offset_kcal %}
+        <form method="post" action="/api/tdee/reset">
+          <input type="hidden" name="next" value="/progress#true-tdee">
+          <button type="submit" class="lm-pill-btn text-[11px]" style="min-height: 26px;">Reset</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if tdee.series %}
+  <div class="pt-1">
+    <p class="caption mb-2">Lissage EWMA (poids) vs Estimation TDEE (30 jours)</p>
+    <div style="height: 215px;"><canvas id="tdeeEwmaChart"></canvas></div>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
 
 {% if bundle.plateau.plateau %}
 <div class="card p-4" style="border-color: var(--warning);">
@@ -324,6 +396,46 @@
     options: { plugins: { legend: { display: false } },
       scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } }, y: { grid: { color: grid }, suggestedMin: 0 } } },
   });
+
+  const tdeeCanvas = document.getElementById('tdeeEwmaChart');
+  const tdeeSeries = {{ (tdee.series if tdee is defined and tdee else []) | tojson }};
+  if (tdeeCanvas && tdeeSeries.length) {
+    new Chart(tdeeCanvas, {
+      type: 'line',
+      data: {
+        labels: tdeeSeries.map((p) => p.label),
+        datasets: [
+          {
+            label: 'Poids EWMA (kg)',
+            data: tdeeSeries.map((p) => p.ewma_kg),
+            yAxisID: 'yW',
+            borderColor: c1,
+            backgroundColor: c1 + '1a',
+            borderWidth: 2.2,
+            pointRadius: 0,
+            tension: 0.35,
+          },
+          {
+            label: 'TDEE estimé (kcal)',
+            data: tdeeSeries.map((p) => p.tdee_kcal),
+            yAxisID: 'yT',
+            borderColor: c2,
+            borderDash: [4, 4],
+            borderWidth: 1.8,
+            pointRadius: 0,
+            tension: 0.25,
+          },
+        ],
+      },
+      options: {
+        scales: {
+          x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+          yW: { position: 'left', grid: { color: grid } },
+          yT: { position: 'right', grid: { display: false } },
+        },
+      },
+    });
+  }
 })();
 </script>
 {% endblock %}

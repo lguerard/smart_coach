@@ -125,6 +125,43 @@
   </section>
 </div>
 
+{% if (biomarkers is defined and biomarkers) or (latest_bp is defined and latest_bp) %}
+<section class="card p-5 space-y-3">
+  <h2 class="card-title">{{ icon('heart-pulse', 16) }} Bilan Biologique &amp; Tension Artérielle</h2>
+  {% if latest_bp is defined and latest_bp %}
+  <p class="text-sm">
+    Dernière tension artérielle ({{ latest_bp.local_date }}) :
+    <strong class="num">{{ latest_bp.systolic }} / {{ latest_bp.diastolic }} mmHg</strong>
+    {% if latest_bp.pulse %} · pouls {{ latest_bp.pulse }} bpm{% endif %} ({{ latest_bp.status_fr }}).
+  </p>
+  {% endif %}
+  {% if biomarkers is defined and biomarkers %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-xs text-left border-collapse">
+      <thead>
+        <tr style="border-bottom: 1px solid var(--border); color: var(--muted);">
+          <th class="py-1.5 pr-3">Biomarqueur</th>
+          <th class="py-1.5 pr-3">Valeur</th>
+          <th class="py-1.5 pr-3">Cible optimale</th>
+          <th class="py-1.5">Date</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y" style="border-color: var(--border);">
+        {% for m in biomarkers %}
+        <tr>
+          <td class="py-1.5 pr-3 font-medium">{{ m.name }}</td>
+          <td class="py-1.5 pr-3 num">{{ m.value }} {{ m.unit }}</td>
+          <td class="py-1.5 pr-3 num" style="color: var(--muted);">{% if m.opt_low is not none %}{{ m.opt_low }} – {{ m.opt_high }} {{ m.unit }}{% else %}–{% endif %}</td>
+          <td class="py-1.5 num" style="color: var(--muted);">{{ m.local_date }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
 <p class="text-[11px] text-center" style="color: var(--muted);">
   Données issues de capteurs personnels (Garmin Connect &amp; Health Connect) et déclarations utilisateur — document informatif généré localement le {{ today_label }}.
 </p>
