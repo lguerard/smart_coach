@@ -3,7 +3,7 @@
 // - Network-first (cache fallback) ONLY for /seance so workouts work offline
 // - Strict network-only bypass for sensitive health data, photos, reports, auth, and chat
 
-const CACHE_NAME = 'smartcoach-v2';
+const CACHE_NAME = 'smartcoach-v3';   // v3 : Lumen, les fichiers Carbon en cache sont purgés
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
