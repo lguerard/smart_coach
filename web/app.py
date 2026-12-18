@@ -2079,13 +2079,11 @@ async def today_anyway(request: Request):
             return RedirectResponse("/?" + urlencode(
                 {"pushed": "Rien à envoyer en plus aujourd'hui."}), status_code=303)
         done = f"{offer['label']} niveau {offer['level']} gardée pour aujourd'hui."
-    try:
-        client = garmin_api.get_client(request.session.get("username", ""))
-        outcome = garmin_api.refresh_today(conn, user_id, client, date)
-        done += (" La montre a déjà la bonne séance." if outcome == "unchanged"
-                 else " Montre à jour : synchronise-la.")
-    except Exception as error:  # noqa: BLE001 -- shown, never a 500
-        done += f" Envoi à la montre impossible : {error}"
+    # Watch AND calendar: the event must not still read "Repos" above a
+    # session the person chose to do.
+    pushed = day_actions.push_today(
+        conn, user_id, request.session.get("username", ""), date)
+    done += " " + day_actions.push_summary(pushed)
     return RedirectResponse("/?" + urlencode({"pushed": done}), status_code=303)
 
 
@@ -2112,9 +2110,13 @@ async def edit_today_level(request: Request):
         conn, user_id, request.session["username"], today_str(conn, user_id),
         level,
     )
-    note = done and done["note"]
-    url = "/" if not note else "/?cal_note=" + urllib.parse.quote(note)
-    return RedirectResponse(url=url, status_code=303)
+    if not done:
+        return RedirectResponse(url="/", status_code=303)
+    params = {"pushed": day_actions.push_summary(
+        {"watch": done["watch"], "calendar": done["note"]})}
+    if done["note"]:
+        params["cal_note"] = done["note"]
+    return RedirectResponse(url="/?" + urlencode(params), status_code=303)
 
 
 # --- Assistant (local model) ---
@@ -4681,12 +4683,15 @@ async def api_brain_approve_sync(request: Request):
     user_id = current_user_id(request)
     date = today_str(conn, user_id)
     payload = await _read_payload(request)
-    sync_key = str(payload.get("sync_key") or "watch-plan")[:64]
-    coach_brain.approve_sync(conn, user_id, date, sync_key)
+    sync_key = str(payload.get("sync_key") or "refresh")[:64]
+    done = coach_brain.approve_sync(
+        conn, user_id, date, sync_key, request.session.get("username", ""))
     brain = coach_brain.compute(conn, user_id, date)
     if _wants_json(request):
-        return JSONResponse({"ok": True, "brain": brain})
-    return _redirect_back(request, payload, "/", "Synchronisation approuvée.")
+        return JSONResponse({"ok": True, "brain": brain, "pushed": done["pushed"]})
+    return _redirect_back(
+        request, payload, "/",
+        f"Adaptation appliquée. {done['pushed']}".strip())
 
 
 @app.post("/api/brain/override")
@@ -4696,11 +4701,14 @@ async def api_brain_override(request: Request):
     date = today_str(conn, user_id)
     payload = await _read_payload(request)
     undo_kind = str(payload.get("undo_kind") or "manual")[:40]
-    coach_brain.apply_override(conn, user_id, date, undo_kind)
+    done = coach_brain.apply_override(
+        conn, user_id, date, undo_kind, request.session.get("username", ""))
     brain = coach_brain.compute(conn, user_id, date)
     if _wants_json(request):
-        return JSONResponse({"ok": True, "brain": brain})
-    return _redirect_back(request, payload, "/", "Adaptation annulée pour aujourd'hui.")
+        return JSONResponse({"ok": True, "brain": brain, "pushed": done["pushed"]})
+    return _redirect_back(
+        request, payload, "/",
+        f"Adaptation annulée pour aujourd'hui. {done['pushed']}".strip())
 
 
 @app.post("/api/brain/overrides/clear")

@@ -161,8 +161,29 @@ def recent_adaptations(
     return [dict(r) for r in rows]
 
 
-def apply_override(conn: sqlite3.Connection, user_id: int, date: str, undo_kind: str) -> dict:
-    """1-tap Undo / Keep Original Plan override for an automatic adaptation."""
+def _push(conn: sqlite3.Connection, user_id: int, date: str,
+          username: Optional[str]) -> str:
+    """Send the day as it now stands to the watch and the calendar."""
+    if not username:
+        return ""
+    import day_actions
+
+    return day_actions.push_summary(
+        day_actions.push_today(conn, user_id, username, date))
+
+
+def apply_override(
+    conn: sqlite3.Connection, user_id: int, date: str, undo_kind: str,
+    username: Optional[str] = None,
+) -> dict:
+    """1-tap Undo / Keep Original Plan override for an automatic adaptation.
+
+    The morning's session goes back on the day (``day_actions.
+    restore_today``) and, with ``username``, to the watch and the
+    calendar. Returns the day's signals plus ``pushed`` (what was sent).
+    """
+    import day_actions
+
     sig = get_day_signals(conn, user_id, date)
     overrides = dict(sig["overrides"])
     kind = (undo_kind or "").strip().lower()
@@ -173,13 +194,17 @@ def apply_override(conn: sqlite3.Connection, user_id: int, date: str, undo_kind:
         if tr:
             life_modes.delete_travel(conn, user_id, tr["id"])
     update_day_signals(conn, user_id, date, overrides=overrides, approved_sync_key="")
+    if kind in ("illness", "cognitive"):
+        day_actions.restore_today(conn, user_id, date)
+    pushed = _push(conn, user_id, date, username)
     record_adaptation(
         conn, user_id, date,
         f"Plan maintenu ({kind or 'manuel'})",
-        "Substitution automatique levée pour aujourd'hui",
+        "Substitution automatique levée pour aujourd'hui"
+        + (f" · {pushed}" if pushed else ""),
         undo_kind=None,
     )
-    return get_day_signals(conn, user_id, date)
+    return {**get_day_signals(conn, user_id, date), "pushed": pushed}
 
 
 def clear_overrides(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
@@ -188,10 +213,43 @@ def clear_overrides(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
     return get_day_signals(conn, user_id, date)
 
 
-def approve_sync(conn: sqlite3.Connection, user_id: int, date: str, sync_key: str) -> dict:
-    res = update_day_signals(conn, user_id, date, approved_sync_key=sync_key)
-    record_adaptation(conn, user_id, date, "Synchronisation approuvée", f"Plan aligné ({sync_key})")
-    return res
+def approve_sync(
+    conn: sqlite3.Connection, user_id: int, date: str, sync_key: str,
+    username: Optional[str] = None,
+) -> dict:
+    """Apply the adaptation ``compute`` proposed (``pending_sync``) and,
+    with ``username``, send the day to the watch and the calendar.
+
+    ``sync_key`` is the proposal's ``key``: ``illness`` (no session),
+    ``cognitive`` (Zone 2 walk instead), ``restore`` (back to the
+    morning's plan) or ``refresh`` (same plan, rebuilt for a sore joint,
+    an injury or a trip). Returns the day's signals plus ``pushed``.
+    """
+    import day_actions
+
+    sig = get_day_signals(conn, user_id, date)
+    key = (sync_key or "").strip().lower()
+    undo_kind = None
+    if key == "illness":
+        day_actions.adapt_today(
+            conn, user_id, date, day_actions.ADAPT_ILLNESS,
+            "malade, signale dans la journee")
+        undo_kind = "illness"
+    elif key == "cognitive":
+        day_actions.adapt_today(
+            conn, user_id, date, day_actions.ADAPT_COGNITIVE,
+            f"{sig['meeting_hours']} h de reunions : cardio doux a la place")
+        undo_kind = "cognitive"
+    elif key == "restore":
+        day_actions.restore_today(conn, user_id, date)
+    res = update_day_signals(conn, user_id, date, approved_sync_key=key)
+    pushed = _push(conn, user_id, date, username)
+    record_adaptation(
+        conn, user_id, date, "Synchronisation approuvée",
+        f"Plan aligné ({key})" + (f" · {pushed}" if pushed else ""),
+        undo_kind=undo_kind,
+    )
+    return {**res, "pushed": pushed}
 
 
 def _coffee_hours(hhmm: Optional[str]) -> Optional[float]:
@@ -459,40 +517,64 @@ def compute(
         mission_title = base_title + (f" · niv. {base_level}" if base_level is not None else "")
         mission_sub = f"Préhab {desk_h}h bureau prête · ~35–40 min"
 
-    pending_sync: Optional[dict[str, str]] = None
-    if illness_swap:
-        skey = f"ill_{sig['storm_mode']}"
-        if sig["approved_sync_key"] != skey:
+    # The proposal only appears when approving it would change what the
+    # watch and the calendar carry (day_actions.push_today), and it goes
+    # away once they do -- not because a key was stored.
+    pending_sync: Optional[dict[str, Any]] = None
+    if log_entry:
+        import day_actions
+
+        tier_now = log_entry["tier"] or training.TIER_TRAIN
+        adapted = bool(log_entry["adapted_from"])
+        anyway = day_actions.anyway_for(conn, user_id, date) is not None
+        if anyway:
+            pass
+        elif illness_swap and tier_now != training.TIER_REST:
             pending_sync = {
-                "key": skey,
+                "key": "illness",
                 "before": base_title,
-                "after": "Repos & Mobilité Douce (Garmin allégé)",
+                "after": "Repos (séance retirée de la montre)",
                 "reason": "Bouclier Maladie / détresse détectée",
                 "undo_kind": "illness",
             }
-    elif cog_swap:
-        skey = f"cog_{sig['meeting_hours']}"
-        if sig["approved_sync_key"] != skey:
+        elif (cog_swap and tier_now == training.TIER_TRAIN
+              and log_entry["session_type"]):
             pending_sync = {
-                "key": skey,
+                "key": "cognitive",
                 "before": base_title,
-                "after": "Zone 2 Décompression 35 min",
+                "after": "Zone 2 Décompression : marche active 35 min",
                 "reason": f"{sig['meeting_hours']}h de réunions consécutives",
                 "undo_kind": "cognitive",
             }
-    elif joint_swap_tags:
-        skey = f"j_{int(knee_swap)}_{int(sh_swap)}_{int(back_swap)}_{int(hip_swap)}"
-        if sig["approved_sync_key"] != skey:
+        elif adapted and not illness_swap and not cog_swap:
+            pending_sync = {
+                "key": "restore",
+                "before": base_title,
+                "after": "Séance prévue ce matin",
+                "reason": "Le bouclier n'est plus actif",
+                "undo_kind": None,
+            }
+        elif day_actions.watch_signature_matches(conn, user_id, date) is False:
             ukind = (
                 "joint_knee" if knee_swap else
                 "joint_shoulder" if sh_swap else
-                "joint_back" if back_swap else "joint_hip"
+                "joint_back" if back_swap else
+                "joint_hip" if hip_swap else None
+            )
+            reason = (
+                f"{', '.join(joint_swap_tags)} — substitution protectrice auto"
+                if joint_swap_tags else
+                "Zones ménagées : " + ", ".join(x["label"] for x in injuries)
+                if injuries else
+                f"Voyage ({travel['label']}) : sans matériel"
+                if travel and travel.get("bodyweight_only") else
+                "Programme modifié depuis ce matin"
             )
             pending_sync = {
-                "key": skey,
-                "before": base_title,
-                "after": f"{base_title} ({', '.join(joint_swap_tags)} substitués)",
-                "reason": f"{', '.join(joint_swap_tags)} — substitution protectrice auto",
+                "key": "refresh",
+                "before": "Séance actuellement sur la montre",
+                "after": mission_title,
+                "reason": reason,
                 "undo_kind": ukind,
             }
 
@@ -659,14 +741,66 @@ if __name__ == "__main__":
     assert b_caf["caffeine"]["caffeine_at_bed_mg"] > 32 and b_caf["caffeine"]["late_coffee"]
     assert b_caf["fuel"]["hyd_goal_ml"] > b0["fuel"]["hyd_goal_ml"]
 
-    # Knee stiffness >= 2 triggers pending Garmin swap + +10g protein; Undo lifts swap
+    import day_actions
+    from ingest import garmin_api
+
+    # No morning run: nothing to send, so nothing to approve.
+    joint_prehab.set_joint(c, uid, day, "knee_l", 2)
+    assert compute(c, uid, day, now_hour=17)["sport"]["pending_sync"] is None
+    joint_prehab.set_joint(c, uid, day, "knee_l", 0)
+
+    # The morning run logged a leg day and sent it to the watch.
+    c.execute(
+        "INSERT INTO coach_log (user_id, created_at, local_date, status, "
+        "session_type, level, message, tier) VALUES (?, 'x', ?, 'green', "
+        "'lower_body', 4, 'm', 'train')", (uid, day))
+    morning = day_actions.target(c, uid, day)
+    c.execute(
+        "INSERT INTO garmin_planned_workouts (user_id, local_date, workout_id, "
+        "signature, kind) VALUES (?, ?, '1', ?, 'lower_body')",
+        (uid, day, garmin_api.workout_signature("lower_body", morning["values"])))
+    c.commit()
+    assert compute(c, uid, day, now_hour=17)["sport"]["pending_sync"] is None
+
+    # Knee stiffness >= 2: the session is rebuilt without the knees, the
+    # watch no longer matches -> a "refresh" to approve; +10 g protein.
+    # Undo keeps the original session and the proposal goes away.
     joint_prehab.set_joint(c, uid, day, "knee_l", 2)
     b_j = compute(c, uid, day, now_hour=17)
-    assert b_j["sport"]["pending_sync"] is not None
+    assert b_j["sport"]["pending_sync"]["key"] == "refresh", b_j["sport"]["pending_sync"]
+    assert b_j["sport"]["pending_sync"]["undo_kind"] == "joint_knee"
     assert b_j["fuel"]["prot_goal"] == b0["fuel"]["prot_goal"] + 10
     apply_override(c, uid, day, "joint_knee")
     b_u = compute(c, uid, day, now_hour=17)
     assert b_u["sport"]["pending_sync"] is None
+
+    # Approving pushes; once the watch has the rebuilt session, no proposal.
+    clear_overrides(c, uid, day)
+    sent = []
+    garmin_api.has_tokens = lambda username: True
+    garmin_api.get_client = lambda username: object()
+
+    def fake_sync(conn_, uid_, client, date_, kind, level, values):
+        sent.append(kind)
+        if kind is None:  # as the real one: the workout and its row go
+            conn_.execute(
+                "DELETE FROM garmin_planned_workouts WHERE user_id = ? AND "
+                "local_date = ?", (uid_, date_))
+            return "removed"
+        conn_.execute(
+            "INSERT INTO garmin_planned_workouts (user_id, local_date, "
+            "workout_id, signature, kind) VALUES (?, ?, '1', ?, ?) "
+            "ON CONFLICT (user_id, local_date) DO UPDATE SET "
+            "signature = excluded.signature, kind = excluded.kind",
+            (uid_, date_, garmin_api.workout_signature(kind, values or {}), kind))
+        return "updated"
+
+    garmin_api.sync_planned_workout = fake_sync
+    res = approve_sync(c, uid, day, "refresh", username="laurent")
+    assert sent == ["lower_body"] and "synchronise" in res["pushed"], res["pushed"]
+    assert compute(c, uid, day, now_hour=17)["sport"]["pending_sync"] is None
+    joint_prehab.set_joint(c, uid, day, "knee_l", 0)
+    approve_sync(c, uid, day, "refresh", username="laurent")
 
     # Meeting overload >= 6h proposes Zone 2 decompression swap
     clear_overrides(c, uid, day)
@@ -675,9 +809,36 @@ if __name__ == "__main__":
     b_cog = compute(c, uid, day, now_hour=17)
     assert b_cog["storm"]["cognitive_active"] and "Zone 2" in b_cog["sport"]["mission_title"]
 
-    # Illness shield shifts to maintenance & caps steps
+    assert b_cog["sport"]["pending_sync"]["key"] == "cognitive"
+    sent.clear()
+    approve_sync(c, uid, day, "cognitive", username="laurent")
+    assert sent == ["recovery"]
+    assert day_actions.coach_entry(c, uid, day)["tier"] == "recovery"
+    assert compute(c, uid, day, now_hour=17)["sport"]["pending_sync"] is None
+    # Undo: the leg day is back on the row and on the watch.
+    sent.clear()
+    apply_override(c, uid, day, "cognitive", username="laurent")
+    assert sent == ["lower_body"]
+    assert day_actions.coach_entry(c, uid, day)["tier"] == "train"
+    clear_overrides(c, uid, day)
+
+    # Illness shield shifts to maintenance & caps steps; approving takes
+    # the session off the watch, and the end of the shield offers it back.
     update_day_signals(c, uid, day, storm_mode="illness")
     b_ill = compute(c, uid, day, now_hour=17)
     assert b_ill["storm"]["illness_active"] and b_ill["activity"]["step_goal"] <= 4500
+    assert b_ill["sport"]["pending_sync"]["key"] == "illness"
+    sent.clear()
+    approve_sync(c, uid, day, "illness", username="laurent")
+    assert sent == [None]
+    assert day_actions.coach_entry(c, uid, day)["tier"] == "rest"
+    assert compute(c, uid, day, now_hour=17)["sport"]["pending_sync"] is None
+    update_day_signals(c, uid, day, storm_mode="normal", meeting_hours=0)
+    b_end = compute(c, uid, day, now_hour=17)
+    assert b_end["sport"]["pending_sync"]["key"] == "restore", b_end["sport"]["pending_sync"]
+    sent.clear()
+    approve_sync(c, uid, day, "restore", username="laurent")
+    assert sent == ["lower_body"]
+    assert day_actions.coach_entry(c, uid, day)["adapted_from"] is None
 
     print("coach_brain.py: all checks passed")

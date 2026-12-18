@@ -1848,7 +1848,10 @@ def user_session_values(
                if session_type == "kettlebell" else "")
     values = custom_moves.apply(conn, user_id, session_type, values, circuit)
     if date:
-        injured = life_modes.injured_muscles(conn, user_id, date)
+        import joint_prehab
+
+        injured = (life_modes.injured_muscles(conn, user_id, date)
+                   | joint_prehab.session_protected_muscles(conn, user_id, date))
         if injured:
             values = life_modes.filter_session_for_injuries(values, injured, equipment)
     return values

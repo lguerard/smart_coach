@@ -861,7 +861,12 @@ CREATE TABLE IF NOT EXISTS coach_log (
     -- What the session asked for (session_history.snapshot): tours,
     -- moves and counts, own moves included. NULL on rest days and on
     -- rows logged before it existed (the history rebuilds those).
-    values_json TEXT
+    values_json TEXT,
+    -- Set when an adaptation approved during the day changed this row
+    -- (day_actions.adapt_today): the morning's tier, tier_reason and
+    -- recovery_kind as JSON, so "keep the original plan" can put them
+    -- back. NULL = the row is the morning's decision as made.
+    adapted_from TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_coach_log_user_date ON coach_log(user_id, local_date);
 
@@ -1325,7 +1330,7 @@ def init_db(conn: sqlite3.Connection) -> None:
         row["name"] for row in conn.execute("PRAGMA table_info(coach_log)")
     }
     for column in ("tier", "tier_reason", "level_reason", "recovery_kind",
-                   "values_json"):
+                   "values_json", "adapted_from"):
         if column not in coach_cols:
             conn.execute(f"ALTER TABLE coach_log ADD COLUMN {column} TEXT")
     # Once per account: own stretches set in every kettlebell tour go to
