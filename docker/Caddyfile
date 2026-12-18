@@ -3,5 +3,5 @@
 # certificate automatically as long as ports 80/443 reach this host
 # and the DNS A/AAAA record points here.
 {$DOMAIN} {
-	reverse_proxy smart_sport-web:8080
+	reverse_proxy smart_coach-web:8080
 }
