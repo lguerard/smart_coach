@@ -888,6 +888,11 @@ def daily_wellness(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
         "SELECT volume_ml FROM garmin_hydration WHERE user_id = ? "
         "AND local_date = ?", (user_id, date),
     ).fetchone()
+    nt_water = conn.execute(
+        "SELECT COALESCE(SUM(volume_ml), 0) AS total FROM hydration "
+        "WHERE user_id = ? AND local_date = ? AND uuid LIKE 'nutritrace-water-%'",
+        (user_id, date),
+    ).fetchone()["total"] or 0
     if garmin_hydration_ml and garmin_hydration_ml["volume_ml"] is not None:
         app_water = conn.execute(
             "SELECT COALESCE(SUM(volume_ml), 0) AS extra FROM hydration "
@@ -895,7 +900,7 @@ def daily_wellness(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
             (user_id, date),
         ).fetchone()["extra"] or 0
         wellness["hydration_ml_today"] = round(
-            garmin_hydration_ml["volume_ml"] + app_water
+            max(garmin_hydration_ml["volume_ml"], nt_water) + app_water
         )
     else:
         wellness["hydration_ml_today"] = (

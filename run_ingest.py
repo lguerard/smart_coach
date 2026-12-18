@@ -17,7 +17,7 @@ import db
 import meals
 import nutrition_fixes
 import metrics
-from ingest import garmin_api, parse_health_connect, sync_drive
+from ingest import garmin_api, nutritrace_api, parse_health_connect, sync_drive
 
 STAGING_ROOT = Path(os.environ.get("INGEST_STAGING_DIR", "data/inbox"))
 
@@ -38,6 +38,14 @@ def main() -> None:
                 print(f"  garmin:{table}: {count}")
         except Exception as exc:
             print(f"  garmin: FAILED: {exc}")
+
+        if nutritrace_api.has_api_access(conn, user["id"]):
+            try:
+                nt_counts = nutritrace_api.fetch_and_upsert(conn, user["id"])
+                for table, count in sorted(nt_counts.items()):
+                    print(f"  nutritrace:{table}: {count}")
+            except Exception as exc:
+                print(f"  nutritrace: FAILED: {exc}")
 
         remote = db.get_setting(conn, user["id"], "rclone_remote")
         if not remote:
