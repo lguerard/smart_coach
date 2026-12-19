@@ -70,7 +70,10 @@ def yesterday_training(
         "planned_tier": tier,
         "done": done,
         "recorded": bool(known) and done != "rien",
-        "minutes": round(minutes) if minutes else None,
+        # Only for a session that counts: a short walk's 10 minutes read
+        # as "your session, done in 10 minutes".
+        "minutes": round(minutes) if minutes and bool(known) and done not in (
+            None, "rien") else None,
         "rating": RATING_FR.get(rating["rating"]) if rating else None,
     }
 
@@ -224,4 +227,14 @@ if __name__ == "__main__":
     conn.commit()
     nothing = yesterday_training(conn, uid, today)
     assert nothing["done"] == "rien" and not nothing["recorded"], nothing
+    # The reported morning: kettlebell planned, not done, a 10-minute
+    # activity on the watch. Not "your session, done in 10 minutes".
+    conn.execute("DELETE FROM session_done")
+    conn.execute("DELETE FROM session_feedback")
+    conn.execute("UPDATE exercise_sessions SET title = 'Marche', "
+                 "end_utc = '2026-10-19T18:10:00+00:00'")
+    conn.commit()
+    short = yesterday_training(conn, uid, today)
+    assert short["done"] is None and not short["recorded"], short
+    assert short["minutes"] is None, short
     print("day_review.py: all checks passed")

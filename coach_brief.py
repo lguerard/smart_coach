@@ -112,7 +112,10 @@ def food_point(payload: dict) -> dict:
         if fallback:
             return {
                 "kind": "older_day", "date": fallback["date"],
-                "actual": fallback.get("actual", {}),
+                # The figures, not the entry count: "3 entries" read as
+                # "only 3 meals, nothing to say" on a full 2,444-kcal day.
+                "actual": {k: v for k, v in (fallback.get("actual") or {}).items()
+                           if k != "entries"},
                 "gap": fallback.get("gap", {}),
             }
         return {"kind": "not_synced"}

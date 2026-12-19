@@ -23,6 +23,20 @@ import sqlite3
 from typing import Optional
 
 OTHER, NOTHING = "other", "none"  # declared: another activity / nothing
+
+# A recorded activity shorter than this is not a session (the shortest
+# planned one lasts ~20 min): a 10-minute walk or a workout started and
+# stopped read as "your kettlebell session, done in 10 minutes".
+MIN_SESSION_MINUTES = 12
+# Health Connect exercise types that are never one of the programme's
+# sessions: an unnamed one of these is another activity, not the plan.
+NOT_A_SESSION_TYPES = {
+    8, 9,      # cycling, indoor cycling
+    37,        # hiking
+    73, 74,    # swimming
+    83, 48,    # yoga, pilates
+    33,        # breathwork
+}
 DECLARE_DAYS = 30  # how far back a session can be declared
 
 # Words in an activity name or corrected category -> session type.
@@ -128,16 +142,27 @@ def done_on(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]
     ).fetchone()
     if declared:
         return {"session_type": declared["session_type"], "source": "declared"}
-    rows = conn.execute(
-        "SELECT title, label_override FROM exercise_sessions WHERE "
-        "user_id = ? AND local_date = ? ORDER BY start_utc", (user_id, date),
-    ).fetchall()
+    rows = [
+        row for row in conn.execute(
+            "SELECT title, label_override, exercise_type, (julianday(end_utc) "
+            "- julianday(start_utc)) * 1440 AS minutes FROM exercise_sessions "
+            "WHERE user_id = ? AND local_date = ? ORDER BY start_utc",
+            (user_id, date),
+        )
+        # Too short to be a session, whatever its name (a label set by
+        # hand still counts: the person said what it was).
+        if row["label_override"] or row["minutes"] is None
+        or row["minutes"] >= MIN_SESSION_MINUTES
+    ]
     for row in rows:
         found = detected_type(row["title"], row["label_override"])
         if found:
             return {"session_type": found, "source": "detected"}
-    if rows:
+    if any(row["exercise_type"] not in NOT_A_SESSION_TYPES for row in rows):
         return {"session_type": None, "source": "activity"}
+    if rows:
+        # A ride, a hike, a swim: done, but not the programme's session.
+        return {"session_type": OTHER, "source": "activity"}
     return None
 
 
@@ -201,6 +226,24 @@ if __name__ == "__main__":
     assert done_on(conn, uid, day)["source"] == "activity"
     assert actual_type(conn, uid, day, "upper_body", "train") == "upper_body"
     assert actual_type(conn, uid, day, "kettlebell", "recovery") is None
+    # Too short to be a session: a 10-minute activity is not the plan,
+    # named like it or not.
+    conn.execute("UPDATE exercise_sessions SET end_utc = '2026-10-16T18:10:00+00:00'")
+    conn.commit()
+    assert done_on(conn, uid, day) is None
+    assert actual_type(conn, uid, day, "kettlebell", "train") == "kettlebell"  # planned, unknown
+    conn.execute("UPDATE exercise_sessions SET title = 'Smart Coach - Kettlebell a la maison'")
+    conn.commit()
+    assert done_on(conn, uid, day) is None
+    # A bike ride is another activity, not the planned session.
+    conn.execute("UPDATE exercise_sessions SET title = 'Velo', exercise_type = 8, "
+                 "end_utc = '2026-10-16T19:30:00+00:00'")
+    conn.commit()
+    assert done_on(conn, uid, day) == {"session_type": OTHER, "source": "activity"}
+    assert actual_type(conn, uid, day, "kettlebell", "train") is None
+    conn.execute("UPDATE exercise_sessions SET title = 'Musculation', exercise_type = 70, "
+                 "end_utc = '2026-10-16T18:25:00+00:00'")
+    conn.commit()
     # A declaration wins over everything, and can be taken back.
     declare(conn, uid, day, "kettlebell", today="2026-10-17")
     assert done_on(conn, uid, day)["source"] == "declared"
