@@ -1280,6 +1280,33 @@ def export_reaches(
     return row["first_date"] <= date <= row["last_date"]
 
 
+def day_reached(
+    conn: sqlite3.Connection, user_id: int, table: str, date: str,
+) -> Optional[bool]:
+    """Whether ``date``'s food (``nutrition``) or water (``hydration``)
+    has reached this database, whichever way it came.
+
+    NutriTrace sends a day as it is logged, the Health Connect export a
+    day or two later: the export's coverage alone said yesterday was
+    missing on a day fully logged in NutriTrace, and the message read
+    "no detail of yesterday's food, the last logged day is the 17th".
+    A day with NutriTrace rows, or one NutriTrace synced after it ended,
+    is reached; otherwise the export decides (:func:`export_reaches`).
+    """
+    if conn.execute(
+        f"SELECT 1 FROM {table} WHERE user_id = ? AND local_date = ? AND "
+        "uuid LIKE 'nutritrace-%' LIMIT 1", (user_id, date),
+    ).fetchone():
+        return True
+    synced = conn.execute(
+        "SELECT ran_at FROM ingest_runs WHERE user_id = ? AND table_name = ?",
+        (user_id, f"nutritrace-{table}"),
+    ).fetchone()
+    if synced and synced["ran_at"][:10] > date:
+        return True
+    return export_reaches(conn, user_id, table, date)
+
+
 def nutrition_gap(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
     """Yesterday's targets vs what was actually logged, for the coach.
 
@@ -1318,7 +1345,7 @@ def nutrition_gap(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
     # Distinct from the heuristic below: this one is a fact. The
     # export either reached that date or it did not, and when it did
     # not, the emptiness says nothing at all about what was eaten.
-    missing = export_reaches(conn, user_id, "nutrition", yesterday) is False
+    missing = day_reached(conn, user_id, "nutrition", yesterday) is False
 
     # Same lag hydration has, just less consistent about which day it
     # hits: a real account had MyFitnessPal's meals fully logged and
@@ -1335,7 +1362,7 @@ def nutrition_gap(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
         day_before = (
             dt.date.fromisoformat(yesterday) - dt.timedelta(days=1)
         ).isoformat()
-        if export_reaches(conn, user_id, "nutrition", day_before):
+        if day_reached(conn, user_id, "nutrition", day_before):
             fallback_actual = intake_for_date(conn, user_id, day_before)
             if fallback_actual.get("calories_kcal") is not None:
                 fallback_targets = macro_targets(conn, user_id, day_before)
@@ -1371,7 +1398,7 @@ def nutrition_gap(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
     )
     hydration_missing = (
         not garmin_has_hydration
-        and export_reaches(conn, user_id, "hydration", yesterday) is False
+        and day_reached(conn, user_id, "hydration", yesterday) is False
     )
     hydration_fallback = None
     if hydration_missing:
@@ -1389,7 +1416,7 @@ def nutrition_gap(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
         day_before = (
             dt.date.fromisoformat(yesterday) - dt.timedelta(days=1)
         ).isoformat()
-        if export_reaches(conn, user_id, "hydration", day_before):
+        if day_reached(conn, user_id, "hydration", day_before):
             fallback_ml = conn.execute(
                 "SELECT SUM(volume_ml) AS total FROM hydration WHERE "
                 "user_id = ? AND local_date = ?", (user_id, day_before),
@@ -2427,6 +2454,28 @@ if __name__ == "__main__":
     assert fb["gap"]["calories_kcal"] == round(
         day_before_target["calorie_target_kcal"] - 1900, 1,
     ), fb
+
+    # Logged in NutriTrace: the day is there, whatever the export says
+    # (the reported morning: "last logged day is the 17th").
+    conn.execute(
+        "INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, local_date, "
+        "meal_type, calories, protein_g) VALUES ('nutritrace-2-x', ?, 'x', 'x', "
+        "?, 2, 2100, 150)", (uid, yesterday))
+    conn.commit()
+    assert day_reached(conn, uid, "nutrition", yesterday) is True
+    logged = nutrition_gap(conn, uid, end_date)
+    assert logged["data_missing"] is False and "nutrition_fallback" not in logged, logged
+    assert logged["actual"]["calories_kcal"] >= 2100, logged
+    conn.execute("DELETE FROM nutrition WHERE uuid = 'nutritrace-2-x'")
+    # A NutriTrace sync after the day ended: an empty day is a real one.
+    conn.execute("INSERT INTO ingest_runs (user_id, ran_at, table_name, row_count) "
+                 "VALUES (?, ?, 'nutritrace-nutrition', 0)",
+                 (uid, end_date + "T06:00:00+00:00"))
+    conn.commit()
+    assert day_reached(conn, uid, "nutrition", yesterday) is True
+    conn.execute("DELETE FROM ingest_runs WHERE table_name = 'nutritrace-nutrition'")
+    conn.commit()
+    assert day_reached(conn, uid, "nutrition", yesterday) is False
 
     # A day the export did reach is judged on its contents as before.
     assert export_reaches(conn, uid, "nutrition", base.isoformat()) is True
