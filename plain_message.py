@@ -359,7 +359,7 @@ def _session_card(session: dict, fr: bool) -> list[str]:
     return [head, _moves_block(session, fr)]
 
 
-WIN_FR = {"seance": "la séance", "repos": "le repos", "proteines": "les protéines",
+WIN_FR = {"seance": "la séance", "activite": "l'activité", "repos": "le repos", "proteines": "les protéines",
           "calories": "les calories", "eau": "l'eau", "pas": "les pas"}
 
 
@@ -379,7 +379,9 @@ def _review_block(brief: dict, fr: bool) -> str:
         if training.get("planned_tier") == "train" and planned:
             sentences.append(f"Hier, la séance {planned.lower()} n'a pas été faite.")
     elif done and planned and done != planned:
-        sentences.append(f"Hier, {done.lower()} à la place de {planned.lower()}.")
+        length = f" ({training['minutes']} min)" if training.get("minutes") else ""
+        sentences.append(f"Hier, {done.lower()}{length} à la place de "
+                         f"{planned.lower()}.")
     elif done:
         detail = ", ".join(x for x in (
             f"{training['minutes']} min" if training.get("minutes") else "",

@@ -460,7 +460,10 @@ def review_brief(payload: dict) -> dict:
             if tier == "train":
                 misses.append("seance")
         elif training_day.get("recorded"):
-            wins.append("seance")
+            # Something else done instead (a ride, a hike) still moved:
+            # a win as itself, not as the session.
+            wins.append("seance" if training_day.get("done") == training_day.get("planned")
+                        or not training_day.get("planned") else "activite")
         elif tier in ("rest", "recovery"):
             wins.append("repos")
 

@@ -61,7 +61,9 @@ def yesterday_training(
     if known and known["session_type"] == done_sessions.NOTHING:
         done = "rien"
     elif known and known["session_type"] == done_sessions.OTHER:
-        done = "une autre activite"
+        # The ride or the hike by name when the watch says what it was.
+        done = known.get("activity") or "une autre activite"
+        minutes = known.get("minutes") or minutes
     elif actual and known:
         done = labels.get(actual, actual)
     return {
@@ -237,4 +239,10 @@ if __name__ == "__main__":
     short = yesterday_training(conn, uid, today)
     assert short["done"] is None and not short["recorded"], short
     assert short["minutes"] is None, short
+    # A ride instead of the session: said, by name and length.
+    conn.execute("UPDATE exercise_sessions SET title = 'Velo', exercise_type = 8, "
+                 "end_utc = '2026-10-19T18:45:00+00:00'")
+    conn.commit()
+    ride = yesterday_training(conn, uid, today)
+    assert ride["done"] == "vélo" and ride["minutes"] == 45 and ride["recorded"], ride
     print("day_review.py: all checks passed")

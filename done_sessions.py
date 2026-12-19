@@ -37,6 +37,10 @@ NOT_A_SESSION_TYPES = {
     83, 48,    # yoga, pilates
     33,        # breathwork
 }
+# How the morning message names them when done instead of the session.
+ACTIVITY_FR = {8: "vélo", 9: "vélo d'appartement", 37: "randonnée",
+               73: "natation", 74: "natation", 83: "yoga", 48: "pilates",
+               33: "respiration"}
 DECLARE_DAYS = 30  # how far back a session can be declared
 
 # Words in an activity name or corrected category -> session type.
@@ -161,8 +165,13 @@ def done_on(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]
     if any(row["exercise_type"] not in NOT_A_SESSION_TYPES for row in rows):
         return {"session_type": None, "source": "activity"}
     if rows:
-        # A ride, a hike, a swim: done, but not the programme's session.
-        return {"session_type": OTHER, "source": "activity"}
+        # A ride, a hike, a swim: done, but not the programme's session --
+        # named, with its length, so the message can say "a 45-min ride
+        # instead of the session".
+        longest = max(rows, key=lambda r: r["minutes"] or 0)
+        return {"session_type": OTHER, "source": "activity",
+                "activity": ACTIVITY_FR.get(longest["exercise_type"], "autre activité"),
+                **({"minutes": round(longest["minutes"])} if longest["minutes"] else {})}
     return None
 
 
@@ -239,7 +248,8 @@ if __name__ == "__main__":
     conn.execute("UPDATE exercise_sessions SET title = 'Velo', exercise_type = 8, "
                  "end_utc = '2026-10-16T19:30:00+00:00'")
     conn.commit()
-    assert done_on(conn, uid, day) == {"session_type": OTHER, "source": "activity"}
+    assert done_on(conn, uid, day) == {"session_type": OTHER, "source": "activity",
+                                       "activity": "vélo", "minutes": 90}
     assert actual_type(conn, uid, day, "kettlebell", "train") is None
     conn.execute("UPDATE exercise_sessions SET title = 'Musculation', exercise_type = 70, "
                  "end_utc = '2026-10-16T18:25:00+00:00'")
