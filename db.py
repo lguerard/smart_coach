@@ -774,7 +774,11 @@ CREATE TABLE IF NOT EXISTS meal_estimates (
     -- The food diary's nutrition uuids (JSON list) this estimate was
     -- matched to (added = 2), so one diary meal matches one estimate;
     -- otherwise the ones the person said were another meal.
-    diary_uuids TEXT
+    diary_uuids TEXT,
+    -- Sent to NutriTrace as one entry per macro (JSON: "target", the
+    -- grams per macro, and "done", the macros NutriTrace has), so a
+    -- send cut short sends only the rest.
+    nutritrace_sent TEXT
 );
 
 -- What was actually done on a day, as the person declared it on the
@@ -1366,6 +1370,8 @@ def init_db(conn: sqlite3.Connection) -> None:
     }
     if "diary_uuids" not in meal_cols:
         conn.execute("ALTER TABLE meal_estimates ADD COLUMN diary_uuids TEXT")
+    if "nutritrace_sent" not in meal_cols:
+        conn.execute("ALTER TABLE meal_estimates ADD COLUMN nutritrace_sent TEXT")
     planned_cols = {
         row["name"] for row in conn.execute(
             "PRAGMA table_info(garmin_planned_workouts)"

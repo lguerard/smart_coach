@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import hmac
+import json
 import math
 import os
 import re
@@ -800,8 +801,225 @@ def handle_webhook(
     return {"ok": True, "event": ev, "mode": "ignored", "date": date}
 
 
+# --- A photo estimate sent to NutriTrace ------------------------------------
+# NutriTrace logs a diary entry only from a food of the person's catalog,
+# and its API creates none (create_food is an MCP tool behind the
+# "destroy" gate, which also deletes and edits the diary). So the person
+# makes three foods once, named with MACRO_FOODS_QUERY -- e.g.
+# "Protéines (photo Smart Coach)": 100 g giving 100 g of protein and
+# 400 kcal -- and an estimate goes in as one entry per macro, its portion
+# being that macro's grams. Writes need PUBLIC_API_WRITE_ENABLED=1 on
+# NutriTrace and a token with mcp:write (+ read:foods to find the foods).
+MACRO_FOODS_QUERY = "photo Smart Coach"
+# NutriTrace nutriment key -> the estimate's key, and how it is said.
+PUSH_MACROS = (("proteins", "protein_g", "protéines"),
+               ("carbohydrates", "carbs_g", "glucides"),
+               ("fat", "fat_g", "lipides"))
+_NT_MEAL_INDEX = {meals.BREAKFAST: 0, meals.LUNCH: 1, meals.DINNER: 2,
+                  meals.SNACK: 3}
+
+
+class PushError(RuntimeError):
+    """Why an estimate did not (fully) go to NutriTrace, shown as is."""
+
+
+def _api_refusal(resp: Any, what: str) -> str:
+    """The French reason for a refused NutriTrace call, '' when it went through."""
+    status = getattr(resp, "status_code", 200)
+    if status < 400:
+        return ""
+    try:
+        detail = str((resp.json() or {}).get("error") or "")
+    except (ValueError, AttributeError):
+        detail = ""
+    if status == 401:
+        return "NutriTrace refuse le jeton API (supprimé ou expiré) : recrée-le dans Réglages."
+    if status == 403:
+        scope = detail.removeprefix("Token lacks ").strip() or "?"
+        return (f"Le jeton NutriTrace n'a pas le droit {scope} : crée-en un avec "
+                "mcp:read, mcp:write et read:foods, et colle-le dans Réglages.")
+    if status == 404 and "writes" in detail:
+        return ("Les écritures sont fermées dans NutriTrace : il faut "
+                "PUBLIC_API_WRITE_ENABLED=1 (relance install.sh).")
+    if status == 404:
+        return "API NutriTrace désactivée (PUBLIC_API_ENABLED=1 manquant)."
+    if status == 429:
+        return "NutriTrace limite les appels : réessaie dans une minute."
+    return f"NutriTrace a refusé {what} (HTTP {status}) : {detail or 'sans détail'}"
+
+
+def find_macro_foods(
+    base_url: str, token: str, *, session: Any = None,
+    timeout: float = HTTP_TIMEOUT_SEC,
+) -> dict[str, dict]:
+    """The person's three macro foods, found by name and told apart by content.
+
+    Returns:
+        dict: ``{nutriment key: {"id", "name", "portion", "per_portion"}}``
+        for each food named with ``MACRO_FOODS_QUERY`` whose main macro
+        is that key (the first by name when two are).
+
+    Raises:
+        PushError: NutriTrace refused or could not be reached.
+    """
+    client = session or requests
+    try:
+        resp = client.get(
+            f"{base_url.rstrip('/')}/api/v1/foods",
+            params={"q": MACRO_FOODS_QUERY, "limit": 50},
+            headers={"Authorization": f"Bearer {token}",
+                     "Accept": "application/json"},
+            timeout=timeout,
+        )
+    except requests.RequestException as error:
+        raise PushError(f"NutriTrace injoignable : {error}") from error
+    refusal = _api_refusal(resp, "la liste des aliments")
+    if refusal:
+        raise PushError(refusal)
+    found: dict[str, dict] = {}
+    for food in (resp.json() or {}).get("items") or []:
+        nutrition = food.get("nutrition") if isinstance(food, dict) else None
+        portion = _to_num(food.get("portion")) if isinstance(food, dict) else None
+        if not isinstance(nutrition, dict) or not portion or portion <= 0:
+            continue
+        amounts = {key: _to_float(nutrition.get(key)) for key, _, _ in PUSH_MACROS}
+        main = max(amounts, key=amounts.get)
+        if amounts[main] > 0 and main not in found:
+            found[main] = {"id": food.get("id"), "name": food.get("name"),
+                           "portion": portion, "per_portion": amounts[main]}
+    return found
+
+
+def _missing_foods_note(missing: list[str]) -> str:
+    said = {key: label for key, _, label in PUSH_MACROS}
+    kcal = {"proteins": 400, "carbohydrates": 400, "fat": 900}
+    return (
+        "Il manque dans NutriTrace l'aliment "
+        + ", ".join(f"« {said[k].capitalize()} ({MACRO_FOODS_QUERY}) » "
+                    f"(100 g = 100 g de {said[k]}, {kcal[k]} kcal)" for k in missing)
+        + " : crée-le une fois dans NutriTrace (Aliments → Nouveau)."
+    )
+
+
+def push_estimate(
+    conn: sqlite3.Connection, user_id: int, meal_id: int,
+    portion: float = 1.0, *, session: Any = None,
+    timeout: float = HTTP_TIMEOUT_SEC,
+) -> dict[str, Any]:
+    """Log a photo estimate in NutriTrace's diary, one entry per macro.
+
+    The grams sent are the estimate's own row when it is already in the
+    day (its portion chosen then), else its total times ``portion``.
+    Each entry sent is recorded at once, so a send cut short sends only
+    the rest the next time. Once something is in NutriTrace the
+    estimate's own row leaves the day -- NutriTrace's copy counts, once
+    -- and, when all is there, the estimate is marked ``IN_DIARY``.
+    Then the day is read back from NutriTrace (failure only delays it).
+
+    Returns:
+        dict: ``sent`` ({nutriment key: grams}), ``meal`` (NutriTrace
+        slot), ``synced`` (bool).
+
+    Raises:
+        PushError: Nothing to send, setup missing, or NutriTrace refused
+        (what was sent before stays recorded).
+    """
+    row = conn.execute(
+        "SELECT * FROM meal_estimates WHERE id = ? AND user_id = ?",
+        (meal_id, user_id),
+    ).fetchone()
+    if row is None:
+        raise PushError("Estimation introuvable.")
+    analysis = json.loads(row["analysis"])
+    total = analysis.get("total") or {}
+    if row["kind"] == "menu" or not analysis.get("usable") or not total.get("kcal"):
+        raise PushError("Rien à envoyer pour cette estimation.")
+    state = json.loads(row["nutritrace_sent"] or "null") or {}
+    done = list(state.get("done") or [])
+    if row["added"] == meals.IN_DIARY:
+        raise PushError("Déjà envoyé à NutriTrace." if state
+                        else "Ce repas est déjà dans ton journal.")
+    target = state.get("target")
+    if not target:
+        own = conn.execute(
+            "SELECT protein_g, carbs_g, fat_g FROM nutrition WHERE uuid = ? "
+            "AND user_id = ?", (f"smartcoach-meal-{meal_id}", user_id),
+        ).fetchone()
+        if row["added"] == meals.ADDED and own is not None:
+            grams = {k: own[col] for k, col, _ in PUSH_MACROS}
+        else:
+            try:
+                factor = max(0.25, min(3.0, float(portion)))
+            except (TypeError, ValueError):
+                factor = 1.0
+            grams = {k: (total.get(col) or 0) * factor for k, col, _ in PUSH_MACROS}
+        target = {k: round(_to_float(v), 1) for k, v in grams.items()}
+    todo = [k for k, _, _ in PUSH_MACROS if target.get(k, 0) > 0 and k not in done]
+    if not todo:
+        raise PushError("Aucun macronutriment à envoyer pour cette estimation.")
+
+    url, token = effective_url(conn, user_id), api_token(conn, user_id)
+    if not url or not token:
+        raise PushError("Ajoute d'abord le jeton API NutriTrace dans Réglages.")
+    foods = find_macro_foods(url, token, session=session, timeout=timeout)
+    missing = [k for k in todo if k not in foods]
+    if missing:
+        raise PushError(_missing_foods_note(missing))
+
+    kind = meals.meal_type(conn, user_id, row["created_at"])
+    slot = _NT_MEAL_INDEX.get(kind, 0)
+    # The day's NutriTrace row for that meal holds these entries now: no
+    # other estimate matches it (meals.match_logged).
+    claimed = json.dumps([f"{NUTRITRACE_UUID_PREFIX}{row['local_date']}-m{kind}"])
+    names = ", ".join(i.get("name") for i in analysis.get("items") or []
+                      if i.get("name"))
+    notes = (f"Photo Smart Coach : {names}" if names else "Photo Smart Coach")[:500]
+    client = session or requests
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+
+    def save(complete: bool) -> None:
+        if not done:
+            return  # nothing in NutriTrace: the next try starts afresh
+        conn.execute(
+            "UPDATE meal_estimates SET nutritrace_sent = ? WHERE id = ?",
+            (json.dumps({"target": target, "done": done}), meal_id))
+        # NutriTrace's entries count now; ours would count twice.
+        conn.execute("DELETE FROM nutrition WHERE uuid = ? AND user_id = ?",
+                     (f"smartcoach-meal-{meal_id}", user_id))
+        conn.execute(
+            "UPDATE meal_estimates SET added = ?, diary_uuids = ? WHERE id = ?",
+            (meals.IN_DIARY if complete else meals.NOT_ADDED,
+             claimed if complete else row["diary_uuids"], meal_id))
+        conn.commit()
+
+    for key in todo:
+        food = foods[key]
+        amount = round(target[key] * food["portion"] / food["per_portion"], 1)
+        try:
+            resp = client.post(
+                f"{url}/api/v1/diary/{row['local_date']}/food",
+                json={"food_id": food["id"], "meal": slot, "quantity": 1,
+                      "portion": amount, "notes": notes},
+                headers=headers, timeout=timeout,
+            )
+        except requests.RequestException as error:
+            save(False)
+            raise PushError(f"NutriTrace injoignable : {error}") from error
+        refusal = _api_refusal(resp, f"l'entrée {food['name']}")
+        if refusal:
+            save(False)
+            raise PushError(refusal + (" (le reste a été envoyé ; réessaie)" if done else ""))
+        done.append(key)
+    save(True)
+    try:
+        sync_date(conn, user_id, row["local_date"], session=session, timeout=timeout)
+        synced = True
+    except Exception:  # noqa: BLE001 -- the webhook or the 5-min read brings it
+        synced = False
+    return {"sent": {k: target[k] for k in todo}, "meal": slot, "synced": synced}
+
+
 if __name__ == "__main__":
-    import json
     import tempfile
 
     # 1. HMAC verification
@@ -1019,5 +1237,144 @@ if __name__ == "__main__":
     hw_today = handle_webhook(c, uid, "meal.logged", {}, session=_StubSession())
     assert hw_today["mode"] == "api_sync"
     assert db.get_setting(c, uid, LAST_API_SYNC_SETTING) != ""
+
+    # Photo estimate -> NutriTrace, one entry per macro.
+    class _FakeNT:
+        """NutriTrace's foods list, diary writes and reads, in memory."""
+
+        def __init__(self, foods, refuse=None):
+            self.foods, self.refuse = foods, dict(refuse or {})
+            self.posts, self.items = [], []
+
+        def get(self, url, params=None, headers=None, timeout=None):
+            if url.endswith("/api/v1/foods"):
+                assert params["q"] == MACRO_FOODS_QUERY
+                return _Resp({"items": self.foods})
+            if url.endswith("/totals"):
+                return _Resp({"totals": {}, "water_ml": 0})
+            return _Resp({"items": self.items})
+
+        def post(self, url, json=None, headers=None, timeout=None):
+            n = len(self.posts)
+            if n in self.refuse:
+                return _Resp(self.refuse.pop(n)[1], status=self.refuse_status(n))
+            self.posts.append((url, json))
+            food = next(f for f in self.foods if f["id"] == json["food_id"])
+            scale = json["portion"] / food["portion"]
+            self.items.append({"meal": json["meal"], "quantity": 1, "nutrition": {
+                k: v * scale for k, v in food["nutrition"].items()}})
+            return _Resp({"ok": True})
+
+    class _Resp:
+        def __init__(self, payload, status=200):
+            self._p, self.status_code, self.headers = payload, status, {}
+
+        def json(self):
+            return self._p
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(str(self.status_code))
+
+    macro_foods = [
+        {"id": 11, "name": "Protéines (photo Smart Coach)", "portion": 100,
+         "unit": "g", "nutrition": {"calories": 400, "proteins": 100}},
+        {"id": 12, "name": "Glucides (photo Smart Coach)", "portion": 100,
+         "unit": "g", "nutrition": {"calories": 400, "carbohydrates": 100}},
+        # Made with a 1 g portion: the grams still come out right.
+        {"id": 13, "name": "Lipides (photo Smart Coach)", "portion": 1,
+         "unit": "g", "nutrition": {"calories": 9, "fat": 1}},
+    ]
+    puid = db.create_user(c, "pusher", "password1234", approved=True)
+    db.set_setting(c, puid, "nutritrace_url", "http://nt:3001")
+    db.set_setting(c, puid, "nutritrace_api_token", "nt_pat_" + "a" * 43)
+    c.commit()
+
+    def estimate(added=0, kind="plate"):
+        cur = c.execute(
+            "INSERT INTO meal_estimates (user_id, created_at, local_date, kind, "
+            "analysis, added) VALUES (?, '2026-12-19T11:40:00+00:00', "
+            "'2026-12-19', ?, ?, ?)",
+            (puid, kind, json.dumps({"usable": True, "items": [{"name": "Pâtes bolo"}],
+                                     "total": {"kcal": 650, "protein_g": 32,
+                                               "carbs_g": 80, "fat_g": 20}}), added))
+        c.commit()
+        return cur.lastrowid
+
+    def state(mid):
+        return c.execute("SELECT added, nutritrace_sent FROM meal_estimates "
+                         "WHERE id = ?", (mid,)).fetchone()
+
+    # Already in the day at 1.25x: those grams go, our row leaves, and the
+    # day is NutriTrace's copy only.
+    m1 = estimate()
+    assert meals.add_to_day(c, puid, m1, portion=1.25)
+    nt = _FakeNT(macro_foods)
+    out = push_estimate(c, puid, m1, session=nt)
+    assert out["sent"] == {"proteins": 40.0, "carbohydrates": 100.0, "fat": 25.0}
+    assert out["meal"] == 1 and out["synced"]  # 12:40 Paris: lunch
+    assert [p[1]["portion"] for p in nt.posts] == [40.0, 100.0, 25.0]
+    assert all(p[0] == "http://nt:3001/api/v1/diary/2026-12-19/food" for p in nt.posts)
+    assert nt.posts[0][1]["notes"] == "Photo Smart Coach : Pâtes bolo"
+    assert state(m1)["added"] == meals.IN_DIARY
+    rows = c.execute("SELECT uuid, calories, protein_g FROM nutrition WHERE "
+                     "user_id = ? AND local_date = '2026-12-19'", (puid,)).fetchall()
+    assert [(r["uuid"], r["calories"], r["protein_g"]) for r in rows] == [
+        ("nutritrace-2026-12-19-m2", 785.0, 40.0)]
+    for again in (lambda: push_estimate(c, puid, m1, session=nt),):
+        try:
+            again()
+            raise AssertionError("sent twice")
+        except PushError as error:
+            assert "Déjà envoyé" in str(error)
+
+    # A food missing: nothing is sent, and the note says what to create.
+    m2 = estimate()
+    nt2 = _FakeNT(macro_foods[:2])
+    try:
+        push_estimate(c, puid, m2, session=nt2)
+        raise AssertionError("pushed without the fat food")
+    except PushError as error:
+        assert "Lipides (photo Smart Coach)" in str(error) and "900 kcal" in str(error)
+    assert nt2.posts == [] and state(m2)["nutritrace_sent"] is None
+
+    # Cut short at the 2nd entry (token without mcp:write): the 1st is
+    # recorded, our row is out, "add" is refused, and a retry sends the rest.
+    assert meals.add_to_day(c, puid, m2)
+    assert state(m2)["added"] == meals.ADDED  # m1's lunch row is claimed
+    nt3 = _FakeNT(macro_foods, refuse={1: (403, {"error": "Token lacks mcp:write"})})
+    nt3.refuse_status = lambda n: 403
+    try:
+        push_estimate(c, puid, m2, session=nt3)
+        raise AssertionError("refusal not raised")
+    except PushError as error:
+        assert "mcp:write" in str(error) and "le reste" in str(error)
+    st = state(m2)
+    assert st["added"] == meals.NOT_ADDED
+    assert json.loads(st["nutritrace_sent"])["done"] == ["proteins"]
+    assert c.execute("SELECT COUNT(*) FROM nutrition WHERE uuid = ?",
+                     (f"smartcoach-meal-{m2}",)).fetchone()[0] == 0
+    assert not meals.add_to_day(c, puid, m2)
+    assert state(m2)["added"] == meals.NOT_ADDED  # m1's lunch is not m2's
+    retry = push_estimate(c, puid, m2, portion=3, session=nt3)  # stored grams kept
+    assert retry["sent"] == {"carbohydrates": 80.0, "fat": 20.0}
+    assert [p[1]["food_id"] for p in nt3.posts] == [11, 12, 13]
+    assert state(m2)["added"] == meals.IN_DIARY
+
+    # Writes closed on NutriTrace; a menu photo has nothing to send.
+    m3 = estimate()
+    nt4 = _FakeNT(macro_foods, refuse={0: (404, {"error": "Public API writes not enabled on this server"})})
+    nt4.refuse_status = lambda n: 404
+    try:
+        push_estimate(c, puid, m3, session=nt4)
+        raise AssertionError("closed writes not raised")
+    except PushError as error:
+        assert "PUBLIC_API_WRITE_ENABLED" in str(error)
+    assert state(m3)["nutritrace_sent"] is None
+    try:
+        push_estimate(c, puid, estimate(kind="menu"), session=nt)
+        raise AssertionError("menu pushed")
+    except PushError:
+        pass
 
     print("nutritrace_api.py: all self-checks passed")
