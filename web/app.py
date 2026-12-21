@@ -4068,6 +4068,9 @@ def meals_page(request: Request) -> HTMLResponse:
             "week_intake": _week_intake(conn, user_id, date),
             "fixes": nutrition_fixes.active(conn, user_id),
             "nutritrace_on": nutritrace_api.is_configured(conn, user_id),
+            # "Envoyer à NutriTrace" needs the API token (writes).
+            "nt_push": nutritrace_api.has_api_access(conn, user_id),
+            "nt_said": {k: label for k, _, label in nutritrace_api.PUSH_MACROS},
             "yesterday": (dt.date.fromisoformat(date)
                           - dt.timedelta(days=1)).isoformat(),
             "today": date, "note": request.query_params.get("note"),
@@ -4296,6 +4299,28 @@ def meals_bank_delete(bank_id: int, request: Request):
     return _meals_redirect("Lissage retiré.")
 
 
+_NT_SLOT_SAID = ("petit-déjeuner", "déjeuner", "dîner", "collation")
+
+
+def _push_meal_in_thread(user_id: int, meal_id: int, portion: float) -> str:
+    """Send one estimate to NutriTrace on its own connection; the note shown."""
+    conn = db.connect()
+    try:
+        sent = nutritrace_api.push_estimate(conn, user_id, meal_id, portion)
+    except nutritrace_api.PushError as error:
+        return str(error)
+    except Exception as error:  # noqa: BLE001 -- shown, never a 500
+        return f"Envoi à NutriTrace impossible : {error}"
+    finally:
+        conn.close()
+    said = {k: label for k, _, label in nutritrace_api.PUSH_MACROS}
+    grams = ", ".join(f"{g:g} g de {said[k]}" for k, g in sent["sent"].items())
+    note = f"Envoyé à NutriTrace ({_NT_SLOT_SAID[sent['meal']]}) : {grams}."
+    if not sent["synced"]:
+        note += " Il arrive dans ta journée à la prochaine synchro."
+    return note
+
+
 @app.post("/repas/{meal_id}/{action}")
 async def meals_action(meal_id: int, action: str, request: Request):
     """Add an estimate (with optional portion), take it back out, save favorite, or delete."""
@@ -4327,7 +4352,21 @@ async def meals_action(meal_id: int, action: str, request: Request):
                 )
                 return _meals_redirect(f"Enregistré dans tes favoris : {name}.")
         return _meals_redirect("Impossible de mettre en favori.")
+    if action == "nutritrace":
+        try:
+            portion = float(form.get("portion") or 1.0)
+        except (TypeError, ValueError):
+            portion = 1.0
+        return _meals_redirect(await run_in_threadpool(
+            _push_meal_in_thread, user_id, meal_id, portion))
     if action == "remove":
+        sent = conn.execute(
+            "SELECT nutritrace_sent FROM meal_estimates WHERE id = ? AND "
+            "user_id = ?", (meal_id, user_id)).fetchone()
+        if sent and sent["nutritrace_sent"]:
+            return _meals_redirect(
+                "Ce repas est dans NutriTrace : supprime ses lignes là-bas "
+                "(Smart Coach suit NutriTrace).")
         meals.remove_from_day(conn, user_id, meal_id)
         return _meals_redirect("Retiré de ta journée.")
     if action == "delete":

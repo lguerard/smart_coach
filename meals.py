@@ -19,6 +19,10 @@ MyFitnessPal", for its quick add). Once the meal comes back from the
 diary through Health Connect, ``match_logged`` takes the estimate's
 own row out (``added = 2``): the meal counts once, whichever arrived
 first.
+
+NutriTrace, unlike MyFitnessPal, takes writes: "Envoyer à NutriTrace"
+(``nutritrace_api.push_estimate``) logs the estimate there as one entry
+per macro, and NutriTrace's copy then replaces ours in the day.
 """
 
 import datetime as dt
@@ -144,7 +148,9 @@ def analyze(
 def recent(conn: sqlite3.Connection, user_id: int, limit: int = 5) -> list[dict]:
     """The latest estimates, newest first, analysis decoded."""
     return [
-        {**dict(row), "analysis": json.loads(row["analysis"])}
+        {**dict(row), "analysis": json.loads(row["analysis"]),
+         # What went to NutriTrace: {"target": grams, "done": [keys]}.
+         "nt_sent": json.loads(row["nutritrace_sent"] or "null")}
         for row in conn.execute(
             "SELECT * FROM meal_estimates WHERE user_id = ? ORDER BY id DESC "
             "LIMIT ?", (user_id, limit),
@@ -169,7 +175,8 @@ def add_to_day(
         "SELECT * FROM meal_estimates WHERE id = ? AND user_id = ?",
         (meal_id, user_id),
     ).fetchone()
-    if row is None or row["added"]:
+    # Partly sent to NutriTrace: those entries count; the rest goes there too.
+    if row is None or row["added"] or row["nutritrace_sent"]:
         return False
     analysis = json.loads(row["analysis"])
     total = analysis.get("total") or {}

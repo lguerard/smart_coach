@@ -97,7 +97,9 @@
         <p class="card-title">{{ 'Menu' if m.kind == 'menu' else 'Repas (texte)' if m.kind == 'text' else 'Assiette' }}
           <span class="text-xs font-normal num" style="color: var(--muted);">· {{ m.local_date[8:10] }}/{{ m.local_date[5:7] }}{% if a.confidence %} · confiance {{ {'low': 'faible', 'medium': 'moyenne', 'high': 'bonne'}[a.confidence] }}{% endif %}</span>
         </p>
-        {% if m.added == 2 %}<span class="badge" style="--badge: var(--blue);">{{ icon('check', 12) }} {{ 'retrouvé dans NutriTrace' if nutritrace_on else 'retrouvé dans MFP' }}</span>
+        {% if m.added == 2 and m.nt_sent %}<span class="badge" style="--badge: var(--blue);">{{ icon('check', 12) }} envoyé à NutriTrace</span>
+        {% elif m.nt_sent %}<span class="badge" style="--badge: var(--yellow);">en partie dans NutriTrace</span>
+        {% elif m.added == 2 %}<span class="badge" style="--badge: var(--blue);">{{ icon('check', 12) }} {{ 'retrouvé dans NutriTrace' if nutritrace_on else 'retrouvé dans MFP' }}</span>
         {% elif m.added %}<span class="badge" style="--badge: var(--green);">{{ icon('check', 12) }} dans ta journée</span>{% endif %}
       </div>
       {% if not a.usable %}
@@ -121,7 +123,13 @@
         {% endfor %}
       </ul>
       {% if a.advice %}<p class="text-xs" style="color: var(--text-secondary);">{{ a.advice }}</p>{% endif %}
-      {% if m.added != 2 %}
+      {% if m.nt_sent %}
+      <p class="text-xs" style="color: var(--text-secondary);">
+        Dans NutriTrace : {% for key in m.nt_sent.done %}{{ m.nt_sent.target[key] }} g de {{ nt_said[key] }}{{ ', ' if not loop.last }}{% endfor %}{% if m.added != 2 %} — le reste n'est pas passé, renvoie-le{% endif %}.
+        Pour le retirer, supprime ces lignes dans NutriTrace.
+      </p>
+      {% endif %}
+      {% if m.added != 2 and not m.nt_sent and not nt_push %}
       <div class="p-3 rounded-xl text-xs" style="background: var(--well);">
         <p class="caption mb-1">Ajout rapide MyFitnessPal{{ ' (plat conseillé)' if m.kind == 'menu' }}</p>
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -134,8 +142,13 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
           {% if a.usable and m.kind in ('plate', 'text') %}
-            {% if m.added == 1 %}
+            {% if m.nt_sent %}
+              {% if m.added != 2 %}
+              <form method="post" action="/repas/{{ m.id }}/nutritrace"><button class="btn btn-primary btn-sm">Envoyer le reste à NutriTrace</button></form>
+              {% endif %}
+            {% elif m.added == 1 %}
             <form method="post" action="/repas/{{ m.id }}/remove"><button class="btn btn-sm">Retirer de ma journée</button></form>
+            {% if nt_push %}<form method="post" action="/repas/{{ m.id }}/nutritrace"><button class="btn btn-primary btn-sm">Envoyer à NutriTrace</button></form>{% endif %}
             {% elif m.added == 2 %}
             <form method="post" action="/repas/{{ m.id }}/remove"><button class="btn btn-sm" title="Ce n'était pas ce repas-là">Pas le même repas</button></form>
             {% else %}
@@ -147,7 +160,12 @@
                 <option value="1.25">1.25×</option>
                 <option value="1.5">1.5×</option>
               </select>
+              {% if nt_push %}
+              <button class="btn btn-primary btn-sm" formaction="/repas/{{ m.id }}/nutritrace">Envoyer à NutriTrace</button>
+              <button class="btn btn-sm">Ajouter à ma journée</button>
+              {% else %}
               <button class="btn btn-primary btn-sm">Ajouter à ma journée</button>
+              {% endif %}
             </form>
             {% endif %}
             <form method="post" action="/repas/{{ m.id }}/favorite">

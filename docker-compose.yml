@@ -110,5 +110,8 @@ services:
       RECOVERY_TOKEN: ${NUTRITRACE_RECOVERY_TOKEN:-}
       INSECURE_COOKIES: ${NUTRITRACE_INSECURE_COOKIES:-1}
       PUBLIC_API_ENABLED: "1"
+      # Smart Coach's "Envoyer à NutriTrace" logs photo estimates into the
+      # diary; still only for a token holding mcp:write.
+      PUBLIC_API_WRITE_ENABLED: "1"
       WEBHOOKS_ENABLED: "1"
       ALLOW_PRIVATE_WEBHOOK_URLS: "1"

@@ -1127,7 +1127,8 @@ Health Connect → Drive :
    dans *Settings → Import*.
 2. **Générer un token API** (chaque personne, connectée à son propre
    compte des deux côtés) : dans NutriTrace, *Settings → API Tokens*,
-   créer un token avec le scope `mcp:read`, puis le coller dans Smart
+   créer un token avec le scope `mcp:read` (plus `mcp:write` et
+   `read:foods` pour l'envoi des photos de repas, voir plus bas), puis le coller dans Smart
    Coach (*Réglages → Sources & Sécurité → NutriTrace*) en laissant l'URL à
    `http://nutritrace:3001` sur le même Docker Compose. Cliquer **Enregistrer** :
    le secret du webhook n'apparaît qu'ensuite.
@@ -1144,4 +1145,24 @@ de l'accueil ou de Repas (au plus toutes les 30 s) et toutes les 5 min
 (`run_nutritrace.py`), et `run_ingest.py` resynchronise les
 3 derniers jours en filet de sécurité (sans aucun double comptage avec
 Health Connect ni les photos de repas `smartcoach-meal-`).
+
+**Envoyer une photo de repas dans NutriTrace.** NutriTrace n'enregistre une
+ligne du journal qu'à partir d'un aliment du catalogue, et son API n'en
+crée pas (l'outil MCP `create_food` exige le droit « destroy », qui permet
+aussi d'effacer le journal). On crée donc une fois trois aliments dont le
+nom contient `photo Smart Coach` : *Protéines (photo Smart Coach)* (100 g =
+100 g de protéines, 400 kcal), *Glucides (photo Smart Coach)* (100 g =
+100 g de glucides, 400 kcal), *Lipides (photo Smart Coach)* (100 g = 100 g
+de lipides, 900 kcal). Smart Coach les retrouve par ce nom
+(`GET /api/v1/foods`, droit `read:foods`) et reconnaît chacun à sa macro
+principale. Sur une estimation, **Envoyer à NutriTrace**
+(`nutritrace_api.push_estimate`) fait un `POST /api/v1/diary/:date/food`
+par macro (portion = grammes de la macro, repas = créneau de la photo,
+le plat en note). Il faut `PUBLIC_API_WRITE_ENABLED=1` côté NutriTrace
+(dans `docker-compose.yml`) et un jeton avec `mcp:write`. Les calories de
+NutriTrace sont alors 4/4/9 kcal par gramme : elles peuvent s'écarter un
+peu de l'estimation (alcool, fibres). Dès qu'une ligne est passée, la
+ligne `smartcoach-meal-` quitte la journée (la copie NutriTrace compte,
+une fois) ; un envoi coupé en route ne renvoie que le reste. Smart Coach
+ne peut pas supprimer dans NutriTrace : on retire le repas là-bas.
 

@@ -496,9 +496,16 @@
       <p class="font-medium" style="color: var(--ink);">Mise en place en 3 étapes (1 minute) :</p>
       <ol class="list-decimal list-inside space-y-1">
         <li>Démarre NutriTrace (<code class="num">docker compose up -d</code>) et ouvre son interface (port <code class="num">3001</code>).</li>
-        <li>Dans NutriTrace → <em>Settings → API Tokens</em>, crée un jeton (<code class="num">mcp:read</code>) et colle-le ci-dessous ; clique <strong>Enregistrer</strong>.</li>
+        <li>Dans NutriTrace → <em>Settings → API Tokens</em>, crée un jeton (<code class="num">mcp:read</code>, plus <code class="num">mcp:write</code> et <code class="num">read:foods</code> pour envoyer tes photos de repas) et colle-le ci-dessous ; clique <strong>Enregistrer</strong>.</li>
         <li>Dans NutriTrace → <em>Settings → Webhooks</em>, ajoute l'URL webhook + le secret ci-dessous (coche <code class="num">meal.logged</code>, <code class="num">water.logged</code>, <code class="num">body_stat.logged</code>).</li>
       </ol>
+      <p class="font-medium pt-1" style="color: var(--ink);">Envoyer les photos de repas dans NutriTrace (facultatif) :</p>
+      <p>NutriTrace n'enregistre que des aliments de ton catalogue. Crée-y une fois ces 3 aliments (portion 100 g, rien d'autre) ; Smart Coach envoie chaque photo en 3 lignes, une par macro, avec le plat en note :</p>
+      <ul class="list-disc list-inside space-y-0.5">
+        <li><em>Protéines (photo Smart Coach)</em> : 100 g de protéines, 400 kcal</li>
+        <li><em>Glucides (photo Smart Coach)</em> : 100 g de glucides, 400 kcal</li>
+        <li><em>Lipides (photo Smart Coach)</em> : 100 g de lipides, 900 kcal</li>
+      </ul>
     </div>
 
     <div class="grid sm:grid-cols-2 gap-3 text-xs">
@@ -538,7 +545,7 @@
           <span class="text-xs block mt-0.5" style="color: var(--muted);">Effective : <code class="num">{{ nt_effective_url or '—' }}</code></span>
         </label>
         <div class="space-y-1">
-          <label class="block text-sm">Jeton API NutriTrace (<code class="text-xs">mcp:read</code>)
+          <label class="block text-sm">Jeton API NutriTrace (<code class="text-xs">mcp:read</code> ; <code class="text-xs">mcp:write</code> + <code class="text-xs">read:foods</code> pour envoyer les photos)
             {# Plain text on purpose: a password field gets the browser's
                saved login filled in, which then replaced the token. #}
             <input type="text" name="nutritrace_api_token" autocomplete="off"
