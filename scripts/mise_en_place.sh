@@ -70,7 +70,7 @@ a.backup(b); b.close(); a.close()" </dev/null || stop "la base n'a pas pu etre c
     case "$state" in
         ok) ok "le worker joint Ollama, modele $detail" ;;
         modele) warn "Ollama repond, mais : $detail"; exit 1 ;;
-        *) stop "le worker ne joint toujours pas $url. Le message partira en version simple." ;;
+        *) stop "le worker ne joint toujours pas $url ($detail). En attendant : Reglages > Qui ecrit le message > Claude." ;;
     esac
 
     say "4. Essai du message (affiche seulement ; une a cinq minutes)"
@@ -97,11 +97,30 @@ ready() {
     out=$(in_worker python -c "
 import local_coach
 good, why = local_coach.reachable()
-print('ok' if good else 'modele' if 'absent' in why else 'non', why, sep='|')" 2>/dev/null | tail -n 1 || true)
-    state=${out%%|*}; detail=${out#*|}
-    [ -n "$state" ] || state=non
+print('ok' if good else 'modele' if 'absent' in why else 'non', why, sep='|')" 2>&1 | tail -n 1 || true)
+    case "$out" in
+        ok\|*|modele\|*|non\|*) state=${out%%|*}; detail=${out#*|} ;;
+        *) state=non; detail="erreur dans le worker : ${out:-pas de reponse}" ;;
+    esac
 }
 joins() { ready; [ "$state" != non ]; }
+
+# answers <service> <url> : dit "ok", ou pourquoi Ollama ne repond pas de la.
+answers() {
+    docker compose exec -T "$1" python -c "
+import socket, sys, urllib.parse, urllib.request
+url = sys.argv[1]
+name = urllib.parse.urlparse(url).hostname
+try:
+    socket.gethostbyname(name)
+except OSError:
+    sys.exit(print(f'nom {name} inconnu d ici'))
+try:
+    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url + '/api/tags', timeout=6).read()
+    print('ok')
+except Exception as error:
+    print(f'{name} trouve, mais pas de reponse : {getattr(error, \"reason\", error)}')" "$2" </dev/null 2>&1 | tail -n 1 || true
+}
 
 restart() {
     docker compose up -d
@@ -116,41 +135,89 @@ connect() {
         localhost|127.*)
             stop "$url designe le conteneur lui-meme. Mets http://host.docker.internal:11434 dans .env, puis relance." ;;
         host.docker.internal)
-            save "    extra_hosts: [\"host.docker.internal:host-gateway\"]" ""
+            save "    extra_hosts: [\"host.docker.internal:host-gateway\"]" "" "$WORKER"
             restart
             return ;;
     esac
-    warn "le worker ne joint pas $url, je cherche le bon reseau"
-    # Ceux du conteneur web (le chat marche deja), puis ceux des conteneurs Ollama.
-    mine=$(networks_of "$WORKER")
-    candidates=$( {
-        networks_of "$WEB"
-        docker ps --format '{{.Names}}' | { grep -i ollama || true; } | while read -r name; do
-            networks_of "$name"
-        done
-    } | awk 'NF && !seen[$0]++' )
+    warn "le worker ne joint pas $url ($detail)"
+    # Celui de l'adresse tourne-t-il ? Sinon, un autre Ollama peut-etre.
+    names=$(docker ps --format '{{.Names}}' | { grep -i ollama || true; })
+    status=$(docker inspect -f '{{.State.Status}}' "$host" 2>/dev/null || true)
+    if [ -n "$status" ] && [ "$status" != running ]; then
+        [ -n "$names" ] || stop "le conteneur $host existe mais ne tourne pas ($status). Demarre-le : docker start $host ; puis relance ce script."
+        warn "le conteneur $host ne tourne pas ($status)"
+    fi
+    if [ -n "$names" ]; then
+        echo "  Conteneurs Ollama qui tournent : $(tr '\n' ' ' <<<"$names")"
+    else
+        warn "aucun conteneur dont le nom contient « ollama » ne tourne"
+    fi
+    port=$(sed -nE 's#^[a-z]+://[^/:]+:([0-9]+).*$#\1#p' <<<"$url"); port=${port:-11434}
+    # L'adresse reglee d'abord, puis les autres Ollama.
+    urls=$( { echo "$url"; while read -r name; do
+        [ -n "$name" ] && [ "$name" != "$host" ] && echo "http://$name:$port"
+    done <<<"$names"; true; } )
+    # Les reseaux du conteneur web (le chat), puis ceux des Ollama.
+    candidates=$( { networks_of "$WEB"; while read -r name; do
+        [ -n "$name" ] && networks_of "$name"
+    done <<<"$names"; true; } | awk 'NF && !seen[$0]++' )
     for net in $candidates; do
         case "$net" in bridge|host|none) continue ;; esac
-        grep -qxF "$net" <<<"$mine" && continue
-        docker network connect "$net" "$WORKER" 2>/dev/null || continue
-        if joins; then
-            ok "reseau trouve : $net"
-            save "    networks: [default, ollama_message]" "$net"
+        added=
+        if ! grep -qxF "$net" <<<"$(networks_of "$WORKER")"; then
+            if ! error=$(docker network connect "$net" "$WORKER" 2>&1); then
+                echo "  - $net : connexion refusee ($error)"
+                continue
+            fi
+            added=1
+        fi
+        for try in $urls; do
+            why=$(answers "$WORKER" "$try")
+            echo "  - $net, $try : $why"
+            [ "$why" = ok ] || continue
+            [ "$try" = "$url" ] || change_url "$try"
+            services="$WORKER"
+            if [ "$(answers "$WEB" "$try")" != ok ] && ! grep -qxF "$net" <<<"$(networks_of "$WEB")"; then
+                services="$WORKER $WEB"  # le chat aussi en a besoin
+            fi
+            if [ -n "$added" ] || [ "$services" != "$WORKER" ]; then
+                [ -n "$added" ] || services="$WEB"
+                save "    networks: [default, ollama_message]" "$net" "$services"
+            fi
             restart
             return
-        fi
-        docker network disconnect "$net" "$WORKER" 2>/dev/null || true
+        done
+        [ -z "$added" ] || docker network disconnect "$net" "$WORKER" 2>/dev/null || true
     done
-    stop "aucun reseau Docker ne mene a « $host ». Ollama tourne-t-il (docker ps) ?"
+    stop "aucun Ollama ne repond. Copie-moi les lignes ci-dessus, avec la sortie de : docker ps -a | grep -i ollama
+En attendant, le message du matin partira en version simple ; pour l'eviter : Reglages > Qui ecrit le message > Claude."
 }
 
-# save <ligne du service> <reseau externe, ou rien>
+# change_url <url> : un autre Ollama repond, l'adresse de .env est perimee.
+change_url() {
+    warn "$url ne repond pas, mais $1 oui"
+    if [ -t 0 ]; then
+        read -r -p "  Mettre $1 dans .env (chat et message) ? [O/n] " answer
+        case "$answer" in [nN]*) stop "adresse laissee telle quelle." ;; esac
+    else
+        stop "mets ASSISTANT_OLLAMA_URL=$1 dans .env, puis relance ce script."
+    fi
+    new=$(sed "s#^ASSISTANT_OLLAMA_URL=.*#ASSISTANT_OLLAMA_URL=$1#" .env)
+    printf '%s\n' "$new" > .env
+    grep -qxF "ASSISTANT_OLLAMA_URL=$1" .env || stop "ASSISTANT_OLLAMA_URL n'est pas dans .env (ailleurs dans ta configuration ?) : change-la a la main."
+    url=$1
+    ok "ASSISTANT_OLLAMA_URL=$1"
+}
+
+# save <ligne du service> <reseau externe, ou rien> <services>
 save() {
     {
         echo "# Ecrit par scripts/mise_en_place.sh : le worker joint Ollama."
         echo "services:"
-        echo "  $WORKER:"
-        echo "$1"
+        for service in $3; do
+            echo "  $service:"
+            echo "$1"
+        done
         if [ -n "$2" ]; then
             echo "networks:"
             echo "  ollama_message:"
