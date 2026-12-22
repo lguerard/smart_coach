@@ -19,6 +19,7 @@ the progression gate and the dashboard.
 """
 
 import datetime as dt
+import re
 import sqlite3
 from typing import Optional
 
@@ -28,22 +29,43 @@ OTHER, NOTHING = "other", "none"  # declared: another activity / nothing
 # planned one lasts ~20 min): a 10-minute walk or a workout started and
 # stopped read as "your kettlebell session, done in 10 minutes".
 MIN_SESSION_MINUTES = 12
-# Health Connect exercise types that are never one of the programme's
-# sessions: an unnamed one of these is another activity, not the plan.
-NOT_A_SESSION_TYPES = {
-    8, 9,      # cycling, indoor cycling
-    37,        # hiking
-    73, 74,    # swimming
-    83, 48,    # yoga, pilates
-    33,        # breathwork
-}
+# An activity worth a word next to the session (a 10-minute walk is).
+MIN_ACTIVITY_MINUTES = 10
+# The types an unnamed programme session is recorded under (strength,
+# HIIT, "other"...; baseball and gymnastics are what Health Connect calls
+# a calisthenics session on some watches). Anything else -- a ride, a
+# hike, a tennis match -- is another activity, not the plan.
+SESSION_TYPES = {None, 0, 4, 10, 13, 26, 34, 36, 70, 81}
 # Walks and runs: an unnamed one can be the treadmill session, never a
 # strength circuit.
 WALK_TYPES = {79, 56, 57}
-# How the morning message names them when done instead of the session.
-ACTIVITY_FR = {8: "vélo", 9: "vélo d'appartement", 37: "randonnée",
-               73: "natation", 74: "natation", 83: "yoga", 48: "pilates",
-               33: "respiration", 79: "marche", 56: "course", 57: "tapis"}
+# How the morning message names them (Health Connect exercise types).
+ACTIVITY_FR = {
+    2: "badminton", 5: "basket", 8: "vélo", 9: "vélo d'appartement", 11: "boxe",
+    14: "cricket", 16: "danse", 25: "vélo elliptique", 27: "escrime",
+    28: "football américain", 29: "football australien", 31: "frisbee", 32: "golf",
+    33: "respiration", 35: "handball", 37: "randonnée", 38: "hockey", 39: "patinage",
+    44: "arts martiaux", 46: "kayak ou paddle", 47: "parapente", 48: "pilates",
+    50: "racquetball", 51: "escalade", 52: "roller hockey", 53: "aviron",
+    54: "rameur", 55: "rugby", 56: "course à pied", 57: "tapis", 58: "voile",
+    59: "plongée", 60: "roller", 61: "ski", 62: "snowboard", 63: "raquettes",
+    64: "football", 65: "softball", 66: "squash", 68: "escaliers", 69: "escaliers",
+    70: "musculation", 71: "étirements", 72: "surf", 73: "natation", 74: "natation",
+    75: "tennis de table", 76: "tennis", 78: "volley", 79: "marche",
+    80: "water-polo", 82: "fauteuil", 83: "yoga",
+}
+# A sport Garmin has no matching type for is stored as "other": its name
+# says what it was.
+_SPORT_NAMES = (
+    (r"v[ée]lo|cyclis|vtt|\bbik", "vélo"), (r"randonn|hiking", "randonnée"),
+    (r"natation|piscine|swim", "natation"), (r"padel", "padel"),
+    (r"tennis de table|ping", "tennis de table"), (r"tennis", "tennis"),
+    (r"foot|soccer", "football"), (r"basket", "basket"), (r"\bski", "ski"),
+    (r"snow", "snowboard"), (r"escalade|climb|bloc", "escalade"),
+    (r"kayak|cano[eë]|paddle", "kayak ou paddle"), (r"danse|zumba", "danse"),
+    (r"yoga", "yoga"), (r"jardin", "jardinage"), (r"equitation|équitation|cheval", "équitation"),
+    (r"boxe", "boxe"), (r"golf", "golf"), (r"patin|roller", "roller ou patin"),
+)
 DECLARE_DAYS = 30  # how far back a session can be declared
 
 # Words in an activity name or corrected category -> session type.
@@ -142,6 +164,26 @@ def _circuit_planned(conn: sqlite3.Connection, user_id: int, date: str) -> bool:
     return bool(row and row["session_type"] and row["session_type"] != "treadmill")
 
 
+def _recorded(conn, user_id: int, date: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT title, label_override, exercise_type, start_utc, end_utc, "
+        "(julianday(end_utc) - julianday(start_utc)) * 1440 AS minutes FROM "
+        "exercise_sessions WHERE user_id = ? AND local_date = ? ORDER BY "
+        "start_utc", (user_id, date)).fetchall()
+
+
+def _sport(row: sqlite3.Row, circuit_day: bool) -> Optional[str]:
+    """The other activity a recorded one is, or None when it can be the
+    programme's session (its type says nothing against it)."""
+    kind = row["exercise_type"]
+    if kind not in SESSION_TYPES and (kind not in WALK_TYPES or circuit_day):
+        return ACTIVITY_FR.get(kind, "autre activité")
+    if kind in (None, 0):
+        text = f"{row['label_override'] or ''} {row['title'] or ''}".lower()
+        return next((name for words, name in _SPORT_NAMES if re.search(words, text)), None)
+    return None
+
+
 def done_on(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]:
     """What was done on ``date``, as far as anything says.
 
@@ -149,7 +191,8 @@ def done_on(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]
         dict | None: ``session_type`` (a session type, ``OTHER``,
         ``NOTHING`` or None when an activity was recorded but its type
         is unknown) and ``source`` (``declared`` / ``detected`` /
-        ``activity``); None when nothing at all is known.
+        ``activity``), with ``activity`` and ``minutes`` for another
+        activity; None when nothing at all is known.
     """
     declared = conn.execute(
         "SELECT session_type FROM session_done WHERE user_id = ? AND "
@@ -157,37 +200,62 @@ def done_on(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]
     ).fetchone()
     if declared:
         return {"session_type": declared["session_type"], "source": "declared"}
-    rows = [
-        row for row in conn.execute(
-            "SELECT title, label_override, exercise_type, (julianday(end_utc) "
-            "- julianday(start_utc)) * 1440 AS minutes FROM exercise_sessions "
-            "WHERE user_id = ? AND local_date = ? ORDER BY start_utc",
-            (user_id, date),
-        )
-        # Too short to be a session, whatever its name (a label set by
-        # hand still counts: the person said what it was).
-        if row["label_override"] or row["minutes"] is None
-        or row["minutes"] >= MIN_SESSION_MINUTES
-    ]
+    # Too short to be a session, whatever its name (a label set by hand
+    # still counts: the person said what it was).
+    rows = [row for row in _recorded(conn, user_id, date)
+            if row["label_override"] or row["minutes"] is None
+            or row["minutes"] >= MIN_SESSION_MINUTES]
     for row in rows:
         found = detected_type(row["title"], row["label_override"])
         if found:
             return {"session_type": found, "source": "detected"}
+    if not rows:
+        return None
     # A walk on a kettlebell day is a walk: counted as the plan, it
     # moved the level of a session nobody did.
-    others = NOT_A_SESSION_TYPES | (
-        WALK_TYPES if _circuit_planned(conn, user_id, date) else set())
-    if any(row["exercise_type"] not in others for row in rows):
+    circuit_day = _circuit_planned(conn, user_id, date)
+    sports = [(row, _sport(row, circuit_day)) for row in rows]
+    if any(sport is None for _, sport in sports):
         return {"session_type": None, "source": "activity"}
-    if rows:
-        # A ride, a hike, a swim: done, but not the programme's session --
-        # named, with its length, so the message can say "a 45-min ride
-        # instead of the session".
-        longest = max(rows, key=lambda r: r["minutes"] or 0)
-        return {"session_type": OTHER, "source": "activity",
-                "activity": ACTIVITY_FR.get(longest["exercise_type"], "autre activité"),
-                **({"minutes": round(longest["minutes"])} if longest["minutes"] else {})}
-    return None
+    # A ride, a hike, a swim: done, but not the programme's session --
+    # named, with its length, so the message can say "a 45-min ride
+    # instead of the session".
+    longest, name = max(sports, key=lambda x: x[0]["minutes"] or 0)
+    return {"session_type": OTHER, "source": "activity", "activity": name,
+            **({"minutes": round(longest["minutes"])} if longest["minutes"] else {})}
+
+
+def other_activities(
+    conn: sqlite3.Connection, user_id: int, date: str,
+) -> list[dict]:
+    """Everything recorded that day besides the programme's session, in
+    order: the ride after the kettlebell, the hike of a rest day.
+
+    Returns:
+        list[dict]: ``name``, ``minutes`` and ``kcal`` (active calories
+        over that time, when the watch gave some).
+    """
+    circuit_day = _circuit_planned(conn, user_id, date)
+    known = done_on(conn, user_id, date)
+    # Declared or recognised, the session is known: an unnamed walk of
+    # that day is then a walk.
+    session_known = bool(known and known["session_type"] in _labels())
+    out = []
+    for row in _recorded(conn, user_id, date):
+        if (row["minutes"] or 0) < MIN_ACTIVITY_MINUTES or detected_type(
+                row["title"], row["label_override"]):
+            continue
+        name = _sport(row, circuit_day or (session_known and row["exercise_type"] in WALK_TYPES
+                                           and known["source"] == "detected"))
+        if name is None:
+            continue
+        kcal = conn.execute(
+            "SELECT SUM(kcal) AS k FROM active_calories WHERE user_id = ? AND "
+            "start_utc < ? AND end_utc > ?",
+            (user_id, row["end_utc"], row["start_utc"])).fetchone()["k"]
+        out.append({"name": name, "minutes": round(row["minutes"]),
+                    **({"kcal": round(kcal)} if kcal else {})})
+    return out
 
 
 def actual_type(
@@ -301,4 +369,36 @@ if __name__ == "__main__":
             "'green', ?, 3, 'm', 'train')", (uid, planned))
         conn.commit()
         assert done_on(conn, uid, "2026-10-20")["session_type"] == expected, planned
+    # A match is no kettlebell session, by its type or by its name; an
+    # unnamed strength one can be. The session and the ride both show.
+    d = "2026-10-22"
+    conn.execute("INSERT INTO coach_log (user_id, created_at, local_date, status, session_type, "
+                 "level, message, tier) VALUES (?, 'x', ?, 'green', 'kettlebell', 3, 'm', "
+                 "'train')", (uid, d))
+
+    def put(key, title, kind, start, minutes):
+        begin = dt.datetime.fromisoformat(f"{d}T{start}:00+00:00")
+        conn.execute("INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, "
+                     "local_date, exercise_type, title) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (key, uid, begin.isoformat(),
+                      (begin + dt.timedelta(minutes=minutes)).isoformat(), d, kind, title))
+        conn.commit()
+
+    put("t", "Match", 76, "10:00", 80)
+    assert done_on(conn, uid, d)["activity"] == "tennis"
+    conn.execute("UPDATE exercise_sessions SET exercise_type = 0, title = 'Padel club' WHERE uuid = 't'")
+    assert done_on(conn, uid, d)["activity"] == "padel"
+    conn.execute("UPDATE exercise_sessions SET title = 'Autre' WHERE uuid = 't'")
+    assert done_on(conn, uid, d) == {"session_type": None, "source": "activity"}
+    conn.execute("DELETE FROM exercise_sessions WHERE uuid = 't'")
+    put("k2", "Smart Coach - Kettlebell a la maison", 70, "18:00", 21)
+    put("v2", "Velo", 8, "08:00", 47)
+    put("m2", "Marche", 79, "12:00", 11)
+    put("m3", "Marche", 79, "13:00", 6)
+    conn.execute("INSERT INTO active_calories VALUES ('ac', ?, ?, ?, ?, 312)",
+                 (uid, f"{d}T08:10:00+00:00", f"{d}T08:40:00+00:00", d))
+    conn.commit()
+    assert done_on(conn, uid, d)["session_type"] == "kettlebell"
+    assert other_activities(conn, uid, d) == [
+        {"name": "vélo", "minutes": 47, "kcal": 312}, {"name": "marche", "minutes": 11}]
     print("done_sessions.py: all checks passed")

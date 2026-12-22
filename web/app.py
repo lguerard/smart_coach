@@ -819,7 +819,8 @@ def _week_strip(conn, user_id: int, date: str, today_entry, today_tier) -> list[
                 kind, state = planned, "done"
                 label = training.SESSION_LABEL_FR.get(planned, planned)
             elif done_type == done_sessions.OTHER:
-                kind, state, label = None, "other", "Autre activité"
+                kind, state = None, "other"
+                label = (known.get("activity") or "autre activité").capitalize()
             elif log is None:
                 template = missed_sessions.day_template(conn, user_id, day)
                 if template.get("session_type"):

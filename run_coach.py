@@ -321,20 +321,9 @@ def replan_today(conn, user: dict) -> str | None:
     return new
 
 
-def rewrite_message(
-    conn, user_id: int, date: str, send_note: str | None = None,
-) -> str | None:
-    """Write today's message again from the data as it is now, the
-    morning's decision unchanged (no level, calendar or watch moves);
-    with ``send_note``, push it again, that note first.
-
-    Used by Home's "Reecrire" button and after a food day is corrected
-    (nutrition_fixes): the morning message had been written from a day
-    Health Connect had not received in full.
-
-    Returns:
-        str | None: The new message, or None before the morning run.
-    """
+def _write_again(conn, user_id: int, date: str):
+    """The day's message written from the data as it is now, nothing
+    stored: ``(message, payload, entry)``, or None before the morning run."""
     entry = conn.execute(
         "SELECT * FROM coach_log WHERE user_id = ? AND local_date = ? "
         "ORDER BY id DESC LIMIT 1", (user_id, date),
@@ -352,6 +341,34 @@ def rewrite_message(
     owner = db.get_user(conn, user_id)
     message = llm.coach(payload, local=local_coach.Local(
         conn, user_id, owner["username"] if owner else "", date))
+    return message, payload, entry
+
+
+def try_message(conn, user_id: int, date: str) -> str | None:
+    """What the message would read now (``--essai``): shown, never
+    stored nor sent."""
+    written = _write_again(conn, user_id, date)
+    return written[0] if written else None
+
+
+def rewrite_message(
+    conn, user_id: int, date: str, send_note: str | None = None,
+) -> str | None:
+    """Write today's message again from the data as it is now, the
+    morning's decision unchanged (no level, calendar or watch moves);
+    with ``send_note``, push it again, that note first.
+
+    Used by Home's "Reecrire" button and after a food day is corrected
+    (nutrition_fixes): the morning message had been written from a day
+    Health Connect had not received in full.
+
+    Returns:
+        str | None: The new message, or None before the morning run.
+    """
+    written = _write_again(conn, user_id, date)
+    if written is None:
+        return None
+    message, payload, entry = written
     conn.execute(
         "UPDATE coach_log SET message = ?, writer = ?, created_at = ? WHERE "
         "id = ? AND user_id = ?",
@@ -360,6 +377,7 @@ def rewrite_message(
     )
     conn.commit()
     if send_note is not None:
+        language = db.get_setting(conn, user_id, "language") or "fr"
         header = progress.format_plan_header(payload["today_targets"], language)
         body = f"{send_note}\n\n{message}" if send_note else message
         sent_log.send(
@@ -412,5 +430,19 @@ if __name__ == "__main__":
             done = replan_today(connection, dict(account))
             print(f"{account['username']}: "
                   + (f"replanned -> {done}" if done else "nothing to replan"))
+    elif sys.argv[1:2] == ["--essai"]:
+        # Today's message, written now and only shown.
+        connection = db.connect()
+        db.init_db(connection)
+        accounts = [dict(a) for a in db.all_users(connection)
+                    if len(sys.argv) < 3 or a["username"] == sys.argv[2]]
+        if not accounts:
+            sys.exit("Compte inconnu.")
+        account = accounts[0]
+        day = dt.datetime.now(metrics.local_tz(connection, account["id"])).date().isoformat()
+        text = try_message(connection, account["id"], day)
+        if text is None:
+            sys.exit(f"{account['username']} : le coach n'a pas encore tourne aujourd'hui.")
+        print(f"[{account['username']}, ecrit par {llm.writer_name(text.writer)}]\n\n{text}")
     else:
         main()

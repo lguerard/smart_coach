@@ -219,6 +219,11 @@ if __name__ == "__main__":
     before = _logged(conn, user["id"])
     assert run_coach.rewrite_message(
         conn, user["id"], today, send_note="Message du matin corrige") == "message corrige"
+    # The trial (--essai) shows the same message and stores nothing.
+    stored = dict(_logged(conn, user["id"]))
+    sent = len(calls["sent"])
+    assert run_coach.try_message(conn, user["id"], today) == "message corrige"
+    assert dict(_logged(conn, user["id"])) == stored and len(calls["sent"]) == sent
     after = _logged(conn, user["id"])
     assert after["message"] == "message corrige" and after["id"] == before["id"]
     assert (after["level"], after["tier"]) == (before["level"], before["tier"])

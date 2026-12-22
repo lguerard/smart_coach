@@ -82,6 +82,26 @@ GARMIN_TYPE_TO_HC = {
     "yoga": 83, "pilates": 48, "elliptical": 25,
     "indoor_rowing": 54, "rowing": 53, "stair_climbing": 68,
     "breathwork": 33,
+    # Sports outside the programme: unmapped, they were stored as "other"
+    # and could pass for the planned session.
+    "indoor_walking": 79, "indoor_running": 57, "virtual_run": 57,
+    "obstacle_run": 56, "ultra_run": 56,
+    "e_bike_fitness": 8, "e_bike_mountain": 8, "bmx": 8, "cyclocross": 8,
+    "downhill_biking": 8, "recumbent_cycling": 8, "track_cycling": 8,
+    "enduro_mtb": 8, "hand_cycling": 8, "indoor_hand_cycling": 9,
+    "tennis": 76, "tennis_v2": 76, "table_tennis": 75, "badminton": 2,
+    "squash": 66, "racquetball": 50, "soccer": 64, "basketball": 5,
+    "volleyball": 78, "rugby": 55, "american_football": 28, "handball": 35,
+    "ice_hockey": 38, "golf": 32, "boxing": 11, "mixed_martial_arts": 44,
+    "dance": 16, "resort_skiing": 61, "resort_skiing_snowboarding_ws": 61,
+    "backcountry_skiing": 61, "cross_country_skiing_ws": 61,
+    "skate_skiing_ws": 61, "snowboarding_ws": 62, "resort_snowboarding": 62,
+    "snow_shoe_ws": 63, "skating_ws": 39, "inline_skating": 60,
+    "rock_climbing": 51, "indoor_climbing": 51, "bouldering": 51,
+    "mountaineering": 37, "rucking": 37, "kayaking_v2": 46, "kayaking": 46,
+    "stand_up_paddleboarding_v2": 46, "stand_up_paddleboarding": 46,
+    "surfing_v2": 72, "surfing": 72, "sailing_v2": 58, "sailing": 58,
+    "rowing_v2": 53, "floor_climbing": 68, "mobility": 71, "stretching": 71,
 }
 
 # Garmin sleepLevels activityLevel -> HC stage_type int

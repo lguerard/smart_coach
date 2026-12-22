@@ -33,7 +33,9 @@ def yesterday_training(
         (train / recovery / rest / None), ``done`` (label of what was
         done; None when nothing is known), ``recorded`` (a workout was
         recorded or declared), ``minutes`` (longest recorded workout),
-        ``rating`` (French, or None).
+        ``rating`` (French, or None), and ``also``: the other activities
+        of the day, ride, hike, match (``done_sessions.other_activities``),
+        the one named in ``done`` left out.
     """
     import done_sessions
     import training
@@ -77,7 +79,25 @@ def yesterday_training(
         "minutes": round(minutes) if minutes and bool(known) and done not in (
             None, "rien") else None,
         "rating": RATING_FR.get(rating["rating"]) if rating else None,
+        # Another sport, not one of the programme's sessions.
+        **({"other_sport": True} if known
+           and known["session_type"] == done_sessions.OTHER else {}),
+        **({"also": also} if (also := _also(conn, user_id, day, done)) else {}),
     }
+
+
+def _also(conn, user_id: int, day: str, done: Optional[str]) -> list[dict]:
+    import done_sessions
+
+    others = done_sessions.other_activities(conn, user_id, day)
+    longest = max((a["minutes"] for a in others if a["name"] == done), default=None)
+    out = []
+    for activity in others:
+        if activity["name"] == done and activity["minutes"] == longest:
+            longest = None  # already said, once
+            continue
+        out.append(activity)
+    return out
 
 
 def _bell(snapshot: dict) -> Optional[str]:
@@ -245,4 +265,15 @@ if __name__ == "__main__":
     conn.commit()
     ride = yesterday_training(conn, uid, today)
     assert ride["done"] == "vélo" and ride["minutes"] == 45 and ride["recorded"], ride
+    # A rest day with a hike and a ride: the longest is the day's, the
+    # other is said too.
+    conn.execute("DELETE FROM coach_log")
+    conn.execute(
+        "INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, local_date, "
+        "exercise_type, title) VALUES ('h', ?, '2026-10-19T08:00:00+00:00', "
+        "'2026-10-19T10:00:00+00:00', '2026-10-19', 37, 'Crete')", (uid,))
+    conn.commit()
+    both = yesterday_training(conn, uid, today)
+    assert both["done"] == "randonnée" and both["minutes"] == 120, both
+    assert both["other_sport"] and both["also"] == [{"name": "vélo", "minutes": 45}], both
     print("day_review.py: all checks passed")

@@ -76,12 +76,14 @@ def _days(conn, user_id: int, date: str) -> str:
                    and (log["tier"] or "train") == "train" else None)
         if known and known["session_type"] in training.SESSION_LABEL_FR:
             parts.append(f"fait : {training.SESSION_LABEL_FR[known['session_type']]}")
-        elif known and known.get("activity"):
-            parts.append(f"fait : {known['activity']}")
-        elif known and known["source"] == "activity" and planned:
+        elif known and known["source"] == "activity" and planned and not known.get("activity"):
             parts.append(f"fait : {planned}")
         elif planned:
             parts.append(f"pas fait : {planned}")
+        others = done_sessions.other_activities(conn, user_id, day)
+        if others:
+            parts.append("autres activités : " + ", ".join(
+                f"{a['name']} {a['minutes']} min" for a in others))
         if parts:
             lines.append(f"{_day(day)} : " + " ; ".join(parts))
     return "\n".join(lines)

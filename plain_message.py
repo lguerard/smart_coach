@@ -380,8 +380,12 @@ def _review_block(brief: dict, fr: bool) -> str:
             sentences.append(f"Hier, la séance {planned.lower()} n'a pas été faite.")
     elif done and planned and done != planned:
         length = f" ({training['minutes']} min)" if training.get("minutes") else ""
-        sentences.append(f"Hier, {done.lower()}{length} à la place de "
-                         f"{planned.lower()}.")
+        instead = ("au lieu du repos prévu" if training.get("planned_tier")
+                   in ("rest", "recovery") else f"à la place de {planned.lower()}")
+        sentences.append(f"Hier, {done.lower()}{length} {instead}.")
+    elif done and training.get("other_sport"):
+        sentences.append(f"Hier, {done.lower()}" + (
+            f" ({training['minutes']} min)." if training.get("minutes") else "."))
     elif done:
         detail = ", ".join(x for x in (
             f"{training['minutes']} min" if training.get("minutes") else "",
@@ -394,6 +398,10 @@ def _review_block(brief: dict, fr: bool) -> str:
     elif planned:
         sentences.append(f"Hier, aucune séance enregistrée ({planned.lower()} "
                          "prévue).")
+    also = [f"{a['name']} ({a['minutes']} min)" for a in training.get("also") or []]
+    if also:
+        sentences.append(f"{'En plus' if done and done != 'rien' else 'Tu as quand même fait'} : "
+                         f"{_and(also)}.")
     food = review.get("food") or {}
     eaten = [f"{food['protein_g']['eaten']} g de protéines sur "
              f"{food['protein_g']['target']}" if food.get("protein_g") else "",

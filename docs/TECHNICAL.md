@@ -989,7 +989,14 @@ uses Ollama as soon as `ASSISTANT_OLLAMA_URL` is set, else `LLM_PROVIDER`;
   `LLM_PROVIDER=ollama`: that variable also drives the photo analyses,
   which need Claude.
 
-The worker must reach Ollama too. Check it from there:
+The worker must reach Ollama too. `bash scripts/mise_en_place.sh`, on the
+server, does it all and can be run again: a copy of the database, `git
+pull`, the build, then it finds the Docker network that leads to Ollama,
+keeps it in `docker-compose.ollama.yml` (loaded through `COMPOSE_FILE` in
+`.env`; an existing override file is not touched) and shows a trial
+message. To try a message alone, neither stored nor sent: `docker compose
+exec smart_coach-worker python run_coach.py --essai [account]`. To check
+the link by hand:
 `docker compose exec smart_coach-worker python -c "import local_coach; print(local_coach.reachable())"`.
 
 ## Adding a user
