@@ -38,7 +38,7 @@ def _reset() -> None:
 
 def _install(wellness: dict) -> None:
     metrics.daily_wellness = lambda conn, uid, day: dict(wellness)
-    llm.coach = lambda payload: (
+    llm.coach = lambda payload, local=None: (
         calls["payloads"].append(payload) or "message du coach"
     )
     notify.notify = lambda text, **kw: calls["sent"].append(text)
@@ -214,7 +214,7 @@ if __name__ == "__main__":
     nutrition_fixes.set_fix(conn, user["id"], yesterday, "2327", "101")
     calls["sent"].clear()
     calls["payloads"].clear()
-    llm.coach = lambda payload: (calls["payloads"].append(payload)
+    llm.coach = lambda payload, local=None: (calls["payloads"].append(payload)
                                  or "message corrige")
     before = _logged(conn, user["id"])
     assert run_coach.rewrite_message(

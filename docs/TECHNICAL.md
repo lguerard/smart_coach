@@ -941,7 +941,8 @@ replays an action's `undo`.
 ### Reaching a shared Ollama in another compose project
 
 If Ollama runs in another compose project on the same host, join its
-Docker network from the web service. Do not edit `docker-compose.yml`
+Docker network from the web service **and the worker** (the worker
+writes the morning message, the web service answers the chat). Do not edit `docker-compose.yml`
 for this -- an `external` network that does not exist breaks
 `docker compose up` for everyone else. Use an override file next to it,
 which compose merges automatically:
@@ -950,6 +951,8 @@ which compose merges automatically:
 # docker-compose.override.yml
 services:
   smart_coach-web:
+    networks: [default, ollama_shared]
+  smart_coach-worker:
     networks: [default, ollama_shared]
 networks:
   ollama_shared:
@@ -966,6 +969,28 @@ Check it from the web container:
 Ollama on the host itself instead: `http://host.docker.internal:11434`
 with `extra_hosts: ["host.docker.internal:host-gateway"]` in the same
 override.
+
+### The morning message on Ollama
+
+Settings, "Qui écrit le message du matin": **Automatique** (the default)
+uses Ollama as soon as `ASSISTANT_OLLAMA_URL` is set, else `LLM_PROVIDER`;
+**Ollama** or **Claude** force one. The page says who wrote each message.
+
+- The local model gets the brief plus the dossier (`coach_dossier.py`: the
+  last ten days, weight against food, sessions, links in the data, what the
+  answers taught, the last messages), and may call the chat's read-only
+  tools first, five at most (`local_coach.py`). Medicines and body photos
+  are never given: the message goes out as a notification.
+- Every number it writes must exist in what it was given. It gets one
+  chance to correct itself, then the wrong sentences are cut; too little
+  left, or no Ollama, and the plain message built without a model goes out,
+  saying so. Claude is only a plan B if `LLM_FALLBACKS` names it.
+- `COACH_OLLAMA_MODEL` picks another model than the chat's. Do not set
+  `LLM_PROVIDER=ollama`: that variable also drives the photo analyses,
+  which need Claude.
+
+The worker must reach Ollama too. Check it from there:
+`docker compose exec smart_coach-worker python -c "import local_coach; print(local_coach.reachable())"`.
 
 ## Adding a user
 

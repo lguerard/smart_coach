@@ -645,6 +645,7 @@ PARAMS = {
     "treadmill_max_incline_pct": ("number", 0, 30),
     "kettlebell_circuits": ("choice", ("A", "AB", "B")),
     "message_style": ("choice", ("texte", "fiche")),
+    "message_writer": ("choice", ("auto", "ollama", "claude")),
     "ask_sleep": ("bool",),
     "remind_mfp_sync": ("bool",),
     "desk_job": ("bool",),

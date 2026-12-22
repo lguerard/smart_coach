@@ -89,6 +89,7 @@ import desk
 import exercise_library
 import habits
 import llm
+import local_coach
 import metrics
 import muscles
 import progress
@@ -344,6 +345,7 @@ templates = Jinja2Templates(
 THEME_VERSION = hashlib.sha256(
     (APP_DIR / "static" / "theme.css").read_bytes()).hexdigest()[:10]
 templates.env.globals.update(session_style=SESSION_STYLE)
+templates.env.globals.update(message_writer_name=llm.writer_name)
 templates.env.globals.update(icon=icon, session_badge=session_badge,
                              move_art=move_art, theme_version=THEME_VERSION)
 
@@ -3703,6 +3705,7 @@ def settings_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "settings.html", {
             "settings": settings, "levels": levels,
+            "ollama_model": local_coach.MODEL if assistant.enabled() else None,
             "by_method": progress.target_by_method(conn, user_id, today),
             "passkeys": db.passkeys_for_user(conn, user_id),
             "is_admin": admin,
@@ -3788,6 +3791,8 @@ async def save_settings(request: Request, background: BackgroundTasks):
             if path not in ALWAYS_SHOWN and f"show:{path}" not in form))
     if form.get("accent") not in (None, *ACCENTS):
         db.set_setting(conn, user_id, "accent", ACCENTS[0])
+    if form.get("message_writer") not in (None, *llm.WRITERS):
+        db.set_setting(conn, user_id, "message_writer", "auto")
     if form.get("message_style") not in (None, "fiche", "texte"):
         db.set_setting(conn, user_id, "message_style", "texte")
     if form.get("kettlebell_circuits") not in (None, "AB", "A", "B"):

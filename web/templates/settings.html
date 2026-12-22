@@ -69,6 +69,14 @@
             {% endfor %}
           </select>
         </label>
+        <label class="block text-sm">Qui écrit le message du matin
+          <select name="message_writer" class="mt-1 w-full rounded-xl border px-3 py-2 text-sm" style="border-color: var(--border);">
+            {% for value, label in [("auto", "Automatique : Ollama si le chat l'utilise, sinon Claude"), ("ollama", "Ollama, sur mon serveur" ~ (" (" ~ ollama_model ~ ")" if ollama_model else " (pas encore réglé)")), ("claude", "Claude (en dehors de mon serveur)")] %}
+            <option value="{{ value }}" {{ 'selected' if (settings.message_writer or 'auto') == value }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <span class="block text-xs mt-1" style="color: var(--muted);">Avec Ollama, rien ne sort de chez toi pour l'écrire, et il lit toutes tes données sauf tes médicaments et tes photos.</span>
+        </label>
       </div>
 
       <div class="space-y-2.5 pt-2">

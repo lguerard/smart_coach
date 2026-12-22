@@ -429,6 +429,20 @@ def check_llm() -> None:
               "" if ok else "ANTHROPIC_API_KEY absent")
 
 
+def check_ollama() -> None:
+    """The local model, from this very container: the web service and
+    the worker do not share a network by default, and it is the worker
+    that writes the morning message."""
+    import assistant
+    import local_coach
+
+    if not assistant.enabled():
+        return
+    ok, detail = local_coach.reachable()
+    check("Ollama (message du matin)", OK if ok else WARN,
+          detail if ok else f"{detail} — docs/TECHNICAL.md « Ollama »")
+
+
 def check_notifications() -> None:
     topic = os.environ.get("NTFY_TOPIC", "")
     ok = bool(topic) and "change-me" not in topic
@@ -446,6 +460,8 @@ def run_all_checks(skip_network: bool = False) -> list[dict]:
         if not skip_network:
             check_rclone()
         check_llm()
+        if not skip_network:
+            check_ollama()
         check_notifications()
         check_modules()
         conn = check_database()
@@ -470,6 +486,7 @@ def main() -> int:
     check_disk()
     check_rclone()
     check_llm()
+    check_ollama()
     check_notifications()
     check_modules()
     conn = check_database()

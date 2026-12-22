@@ -33,7 +33,8 @@ services:
     environment:
       TZ: ${TZ:-Europe/Paris}
       NUTRITRACE_URL: ${NUTRITRACE_URL:-http://nutritrace:3001}
-    # The coach chat needs to reach Ollama (ASSISTANT_OLLAMA_URL). If it
+    # The coach chat needs to reach Ollama (ASSISTANT_OLLAMA_URL), and so
+    # does the worker below for the morning message. If it
     # lives in another compose project, join its network from a
     # docker-compose.override.yml -- docs/TECHNICAL.md "Assistant chat".
     ports:

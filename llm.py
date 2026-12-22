@@ -412,7 +412,7 @@ def _build_prompt(payload: dict) -> str:
     language = payload.get("language", DEFAULT_LANGUAGE)
     system_prompt = SYSTEM_PROMPTS.get(language, FR_SYSTEM_PROMPT)
     label = "Brief"
-    return f"{system_prompt}\n\n{label}:\n{json.dumps(payload)}"
+    return f"{system_prompt}\n\n{label}:\n{json.dumps(payload, ensure_ascii=False)}"
 
 
 # Model for the morning message. Unset: the claude CLI uses the
@@ -568,11 +568,38 @@ def _coach_template(payload: dict) -> str:
     return text
 
 
+def _coach_ollama(payload: dict, local=None) -> str:
+    """The person's own server (``local_coach``): the only writer given
+    the whole dossier, since nothing leaves the house.
+
+    Parameters:
+        payload (dict): The brief.
+        local (local_coach.Local | None): The account's dossier and
+            read-only tools; without it, the brief alone.
+    """
+    import local_coach
+
+    system = SYSTEM_PROMPTS.get(payload.get("language"), FR_SYSTEM_PROMPT)
+    try:
+        return local_coach.write(
+            system, payload, local.dossier if local else (lambda room=None: ""),
+            local.look if local else None)
+    except local_coach.Unavailable as error:
+        raise ProviderUnavailable(str(error)) from error
+
+
 PROVIDERS = {
+    "ollama": _coach_ollama,
     "claude_cli": _coach_claude_cli,
     "anthropic_api": _coach_anthropic_api,
     "openai_compatible": _coach_openai_compatible,
     "template": _coach_template,
+}
+LOCAL_NOTE = {
+    "fr": "(Message simplifie : le modele local, Ollama, n'a pas repondu "
+          "correctement ce matin.)",
+    "en": "(Simplified message: the local model, Ollama, did not answer "
+          "properly this morning.)",
 }
 FALLBACK_NOTE = {
     "fr": "(Message simplifie : le modele habituel n'etait pas disponible "
@@ -582,14 +609,45 @@ FALLBACK_NOTE = {
 }
 
 
-def provider_chain() -> list[str]:
+# Settings, "Qui ecrit le message du matin": the local model when the
+# chat has one (auto), only the local one, or LLM_PROVIDER (Claude).
+WRITERS = ("auto", "ollama", "claude")
+
+
+class Message(str):
+    """The message, with who wrote it (``writer``: a provider name)."""
+
+    writer = ""
+
+
+def writer_name(provider: str) -> str:
+    """Who wrote it, for the page: "Ollama (gemma4:12b)"."""
+    if provider == "ollama":
+        import local_coach
+
+        return f"Ollama ({local_coach.MODEL})"
+    return {"template": "sans modele", "openai_compatible":
+            os.environ.get("OPENAI_COMPAT_MODEL", "openai_compatible")}.get(provider, "Claude")
+
+
+def provider_chain(writer: str = "claude") -> list[str]:
     """``LLM_PROVIDER`` then ``LLM_FALLBACKS``, ending with the template.
+
+    With ``writer`` "ollama" -- or "auto" and an Ollama configured for the
+    chat -- the local model takes ``LLM_PROVIDER``'s place: Claude is not
+    a silent plan B for someone who wants the message written at home,
+    unless ``LLM_FALLBACKS`` names it.
 
     Raises:
         ValueError: An unknown provider name, so a typo in .env fails
             loudly instead of silently landing on the template.
     """
-    names = [os.environ.get("LLM_PROVIDER", "claude_cli")] + [
+    import assistant
+
+    first = os.environ.get("LLM_PROVIDER", "claude_cli")
+    if writer == "ollama" or (writer == "auto" and assistant.enabled()):
+        first = "ollama"
+    names = [first] + [
         name.strip() for name in os.environ.get(
             "LLM_FALLBACKS", "",
         ).split(",") if name.strip()
@@ -607,7 +665,13 @@ def provider_chain() -> list[str]:
     return chain
 
 
-def coach(payload: dict) -> str:
+def _signed(text: str, writer: str) -> Message:
+    message = Message(text)
+    message.writer = writer
+    return message
+
+
+def coach(payload: dict, local=None) -> str:
     """Generate today's coaching message, falling back down the chain.
 
     Each provider is tried in turn (``provider_chain``); the template
@@ -618,9 +682,11 @@ def coach(payload: dict) -> str:
         payload (dict): The full ``coach_payload.build_payload`` output,
             plus ``language`` ("fr"/"en"). It is reduced to a brief by
             ``coach_brief.build_brief`` before the model sees it.
+        local (local_coach.Local | None): The rest of what the app
+            knows, for the local model only.
 
     Returns:
-        str: Plain-text coaching message.
+        Message: Plain-text coaching message, with its ``writer``.
 
     Raises:
         ValueError: Unknown provider name in the configuration.
@@ -629,20 +695,23 @@ def coach(payload: dict) -> str:
     brief = coach_brief.build_brief(payload)
     # "fiche": the same points assembled from the brief, no model.
     if payload.get("message_style") == "fiche":
-        return _coach_template(brief)
-    chain = provider_chain()
+        return _signed(_coach_template(brief), "template")
+    chain = provider_chain(payload.get("message_writer") or "claude")
     errors = []
     for name in chain:
         try:
-            text = PROVIDERS[name](brief)
+            text = (_coach_ollama(brief, local) if name == "ollama"
+                    else PROVIDERS[name](brief))
         except Exception as error:  # noqa: BLE001 -- try the next one
             errors.append(f"{name}: {error}")
             print(f"llm: {name} unavailable -- {error}", file=sys.stderr)
             continue
         if name == "template" and errors:
             note = FALLBACK_NOTE.get(brief.get("language"), FALLBACK_NOTE["fr"])
+            if chain[0] == "ollama":
+                note = LOCAL_NOTE.get(brief.get("language"), LOCAL_NOTE["fr"])
             text = f"{text}\n\n{note}"
-        return text
+        return _signed(text, name)
     raise ProviderUnavailable("; ".join(errors))
 
 
@@ -790,6 +859,38 @@ if __name__ == "__main__":
         for key in ("LLM_PROVIDER", "LLM_FALLBACKS"):
             os.environ.pop(key, None)
         del PROVIDERS["spent"], PROVIDERS["backup"]
+    # The writer chosen in Settings: the local model gets the dossier,
+    # and never hands over to Claude by itself.
+    import assistant
+    import local_coach
+
+    os.environ["LLM_PROVIDER"] = "nope_never_called"
+    PROVIDERS["nope_never_called"] = lambda brief: 1 / 0
+    real_write, real_url = local_coach.write, assistant.OLLAMA_URL
+    given = []
+    local_coach.write = lambda system, brief, dossier, look: (
+        given.append(dossier(None)) or "ecrit a la maison")
+    here = _local = type("L", (), {"dossier": staticmethod(lambda room=None: "tout"),
+                                   "look": None})()
+    try:
+        assistant.OLLAMA_URL = "http://ollama:11434"
+        for writer in ("auto", "ollama"):
+            told = coach({**rest_payload, "message_writer": writer}, local=here)
+            assert told == "ecrit a la maison" and told.writer == "ollama", told
+        assert given == ["tout", "tout"]
+        assert provider_chain("claude")[0] == "nope_never_called"
+
+        def _down(*a, **k):
+            raise local_coach.Unavailable("injoignable")
+
+        local_coach.write = _down
+        told = coach({**rest_payload, "message_writer": "ollama"}, local=here)
+        assert LOCAL_NOTE["fr"] in told and told.writer == "template", told
+        assistant.OLLAMA_URL = ""
+        assert provider_chain("auto")[0] == "nope_never_called"
+    finally:
+        local_coach.write, assistant.OLLAMA_URL = real_write, real_url
+        del PROVIDERS["nope_never_called"], os.environ["LLM_PROVIDER"]
     # Template as the chosen provider: no "fallback" note.
     os.environ["LLM_PROVIDER"] = "template"
     try:

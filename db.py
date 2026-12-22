@@ -1185,6 +1185,9 @@ DEFAULT_SETTINGS = {
     # yesterday, the changes and tonight) or "fiche" (the same points,
     # assembled without a model).
     "message_style": "texte",
+    # Who writes the morning message: "auto" (Ollama when the chat has
+    # one), "ollama" or "claude".
+    "message_writer": "auto",
     # Kettlebell weight in kg ("" = bodyweight only). With one set, the
     # circuits swap to loaded ladders (exercise_library.py).
     "kettlebell_kg": "",
@@ -1367,7 +1370,7 @@ def init_db(conn: sqlite3.Connection) -> None:
         row["name"] for row in conn.execute("PRAGMA table_info(coach_log)")
     }
     for column in ("tier", "tier_reason", "level_reason", "recovery_kind",
-                   "values_json", "adapted_from"):
+                   "values_json", "adapted_from", "writer"):
         if column not in coach_cols:
             conn.execute(f"ALTER TABLE coach_log ADD COLUMN {column} TEXT")
     # Once per account: own stretches set in every kettlebell tour go to

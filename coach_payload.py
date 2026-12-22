@@ -115,6 +115,9 @@ def build_payload(
         # "texte" (written by the model, the default) or "fiche" (the
         # same points assembled without a model).
         "message_style": db.get_setting(conn, user_id, "message_style") or "texte",
+        # Who writes it: "auto" (the local model when there is one),
+        # "ollama" or "claude" (llm.provider_chain).
+        "message_writer": db.get_setting(conn, user_id, "message_writer") or "auto",
         "wellness_today": wellness,
         # The morning run fires just after wake-up, so wellness_today's
         # movement counters are still ~0. Yesterday's are the ones that

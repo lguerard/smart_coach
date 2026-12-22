@@ -4,7 +4,7 @@
   {% elif entry %}
     <div class="text-sm sm:text-[15px] leading-relaxed whitespace-pre-line" style="color: var(--text-primary);">{{ entry.message }}</div>
     <p class="text-xs mt-3 num" style="color: var(--muted);">
-      Généré le {{ entry.created_at[:16].replace('T', ' à ') }} UTC
+      Généré le {{ entry.created_at[:16].replace('T', ' à ') }} UTC{% if entry.writer %} · {{ message_writer_name(entry.writer) }}{% endif %}
     </p>
   {% endif %}
 </div>

@@ -25,6 +25,7 @@ import coach_payload
 import db
 import gcal
 import llm
+import local_coach
 import metrics
 import missed_sessions
 import progress
@@ -188,7 +189,9 @@ def run_for_user(conn, user: dict, note: str | None = None) -> None:
         weather_today=weather_today,
     )
 
-    message = llm.coach(payload)
+    message = llm.coach(payload, local=local_coach.Local(
+        conn, user_id, username, today))
+    writer = getattr(message, "writer", None)
     if calendar_note:
         message = f"{message}\n{calendar_note}"
     if workout_note:
@@ -197,14 +200,14 @@ def run_for_user(conn, user: dict, note: str | None = None) -> None:
     conn.execute(
         "INSERT INTO coach_log (user_id, created_at, local_date, status, "
         "session_type, level, message, tier, tier_reason, level_reason, "
-        "recovery_kind, values_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "recovery_kind, values_json, writer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             user_id, dt.datetime.now(dt.timezone.utc).isoformat(), today,
             status, session_type, level, message, tier,
             "; ".join(plan["tier_reasons"]) or None, plan["level_reason"],
             plan.get("recovery_kind"),
             json.dumps(session_history.snapshot(values), ensure_ascii=False)
-            if values and tier != training.TIER_REST else None,
+            if values and tier != training.TIER_REST else None, writer,
         ),
     )
     conn.commit()
@@ -346,11 +349,14 @@ def rewrite_message(
         training.session_payload(plan, template, language),
         training.illness_watch(conn, user_id, date),
     )
-    message = llm.coach(payload)
+    owner = db.get_user(conn, user_id)
+    message = llm.coach(payload, local=local_coach.Local(
+        conn, user_id, owner["username"] if owner else "", date))
     conn.execute(
-        "UPDATE coach_log SET message = ?, created_at = ? WHERE id = ? AND "
-        "user_id = ?", (message, dt.datetime.now(dt.timezone.utc).isoformat(),
-                        entry["id"], user_id),
+        "UPDATE coach_log SET message = ?, writer = ?, created_at = ? WHERE "
+        "id = ? AND user_id = ?",
+        (message, getattr(message, "writer", None),
+         dt.datetime.now(dt.timezone.utc).isoformat(), entry["id"], user_id),
     )
     conn.commit()
     if send_note is not None:
