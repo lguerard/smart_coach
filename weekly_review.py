@@ -77,7 +77,10 @@ def build_review(
             "target_protein_g": None,
             "kcal_delta_total": None,
         }
-    weekly_rate = progress._weekly_rate_kg(conn, user_id, end_iso, 28)
+    # The rate Progrès shows (the same weigh-ins as the expenditure).
+    observed = progress.observed_tdee(conn, user_id, end_iso)
+    weekly_rate = (observed["weekly_kg"] if observed
+                   else progress._weekly_rate_kg(conn, user_id, end_iso, 28))
     w_trend = progress.weight_trend(conn, user_id, end_iso, 14)
 
     # 4. Sleep, HRV, RHR vs previous week

@@ -1,0 +1,23 @@
+{# One line per move: easy, fine or hard, and "à éviter". Nothing ticked
+   says nothing (move_memory). Needs ``fb_moves``: [{slot, name}]. #}
+<fieldset class="sc-tile p-3.5 text-left" id="move-fb">
+  <legend class="caption px-1">Exercice par exercice (optionnel)</legend>
+  <p class="text-xs mb-2" style="color: var(--muted);">Chacun monte ou descend à son rythme. « À éviter » : il laissera sa place à un autre.</p>
+  <ul class="space-y-3">
+    {% for m in fb_moves %}
+    <li data-fb-slot="{{ m.slot }}">
+      <p class="text-sm font-medium" data-fb-name>{{ m.name }}</p>
+      <div class="grid grid-cols-4 gap-1.5 mt-1">
+        {% for value, label in [('easy', 'Facile'), ('ok', 'Bien'), ('hard', 'Dur')] %}
+        <label class="option btn btn-sm justify-center cursor-pointer" style="padding-inline: 0.4rem;">
+          <input type="radio" name="v:{{ m.slot }}" value="{{ value }}" class="sr-only"> {{ label }}
+        </label>
+        {% endfor %}
+        <label class="option btn btn-sm justify-center cursor-pointer" style="padding-inline: 0.4rem;">
+          <input type="checkbox" name="avoid:{{ m.slot }}" value="1" class="sr-only"> À éviter
+        </label>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</fieldset>

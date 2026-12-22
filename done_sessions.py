@@ -37,10 +37,13 @@ NOT_A_SESSION_TYPES = {
     83, 48,    # yoga, pilates
     33,        # breathwork
 }
+# Walks and runs: an unnamed one can be the treadmill session, never a
+# strength circuit.
+WALK_TYPES = {79, 56, 57}
 # How the morning message names them when done instead of the session.
 ACTIVITY_FR = {8: "vélo", 9: "vélo d'appartement", 37: "randonnée",
                73: "natation", 74: "natation", 83: "yoga", 48: "pilates",
-               33: "respiration"}
+               33: "respiration", 79: "marche", 56: "course", 57: "tapis"}
 DECLARE_DAYS = 30  # how far back a session can be declared
 
 # Words in an activity name or corrected category -> session type.
@@ -131,6 +134,14 @@ def clear(conn: sqlite3.Connection, user_id: int, date: str) -> None:
     conn.commit()
 
 
+def _circuit_planned(conn: sqlite3.Connection, user_id: int, date: str) -> bool:
+    """Whether the day's plan was a strength circuit (not the treadmill)."""
+    row = conn.execute(
+        "SELECT session_type FROM coach_log WHERE user_id = ? AND "
+        "local_date = ? ORDER BY id DESC LIMIT 1", (user_id, date)).fetchone()
+    return bool(row and row["session_type"] and row["session_type"] != "treadmill")
+
+
 def done_on(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]:
     """What was done on ``date``, as far as anything says.
 
@@ -162,7 +173,11 @@ def done_on(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]
         found = detected_type(row["title"], row["label_override"])
         if found:
             return {"session_type": found, "source": "detected"}
-    if any(row["exercise_type"] not in NOT_A_SESSION_TYPES for row in rows):
+    # A walk on a kettlebell day is a walk: counted as the plan, it
+    # moved the level of a session nobody did.
+    others = NOT_A_SESSION_TYPES | (
+        WALK_TYPES if _circuit_planned(conn, user_id, date) else set())
+    if any(row["exercise_type"] not in others for row in rows):
         return {"session_type": None, "source": "activity"}
     if rows:
         # A ride, a hike, a swim: done, but not the programme's session --
@@ -270,4 +285,20 @@ if __name__ == "__main__":
         except ValueError:
             continue
         raise AssertionError((bad_type, bad_day))
+    # A 40-minute walk is not the kettlebell session; it can be the
+    # treadmill one.
+    clear(conn, uid, "2026-10-20")
+    conn.execute(
+        "INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, "
+        "local_date, exercise_type, title) VALUES ('wk', ?, "
+        "'2026-10-20T18:00:00+00:00', '2026-10-20T18:40:00+00:00', "
+        "'2026-10-20', 79, 'Marche')", (uid,))
+    for planned, expected in (("kettlebell", OTHER), ("treadmill", None)):
+        conn.execute("DELETE FROM coach_log")
+        conn.execute(
+            "INSERT INTO coach_log (user_id, created_at, local_date, status, "
+            "session_type, level, message, tier) VALUES (?, 'x', '2026-10-20', "
+            "'green', ?, 3, 'm', 'train')", (uid, planned))
+        conn.commit()
+        assert done_on(conn, uid, "2026-10-20")["session_type"] == expected, planned
     print("done_sessions.py: all checks passed")

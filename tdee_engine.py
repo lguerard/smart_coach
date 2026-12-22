@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Self-Calibrating Adaptive Metabolism (True TDEE Engine).
 
-Smooths daily scale noise using an Exponentially Weighted Moving Average
-(EWMA) over a trailing window and reconciles logged intake against the
-smoothed mass trajectory to derive a real personal expenditure (kcal/day)
-alongside a data-quality Confidence Guardrail (< 75% locks auto-adjustments
-to prevent false deficit reductions when food logs or weigh-ins are sparse).
+The real personal expenditure (kcal/day) comes from progress.observed_tdee
+-- logged intake against the weight's trend, with its margin -- behind a
+data-quality guardrail (confidence < 75%, or a margin too wide, locks
+adjustments: no deficit is changed on sparse logs or weigh-ins). The scale
+smoothed by an exponentially weighted average (EWMA) is drawn next to it.
 """
 
 from __future__ import annotations
@@ -137,21 +137,19 @@ def compute_tdee(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
         if len(ewma_pts) >= 2 else None
     )
 
+    # One figure everywhere: the scale-and-diary measure with its margin
+    # (progress.observed_tdee). The smoothed series above is only drawn:
+    # an average that lags behind a steady loss reads it as smaller than
+    # it is, ~100 kcal a day short with a weigh-in every four days.
     true_tdee: Optional[int] = None
     source = "none"
+    margin = obs["margin_kcal"] if obs else None
+    if obs and not obs["precise"]:
+        locked = True
+        confidence_pct = min(confidence_pct, CONFIDENCE_LOCK_THRESHOLD - 1)
     if not locked and obs:
-        if len(ewma_pts) >= 14:
-            span_days = max(
-                7,
-                (dt.date.fromisoformat(ewma_pts[-1]["date"])
-                 - dt.date.fromisoformat(ewma_pts[0]["date"])).days,
-            )
-            ewma_daily_mass_kcal = (ewma_pts[-1]["ewma_kg"] - ewma_pts[0]["ewma_kg"]) * progress.KCAL_PER_KG_BODY_MASS / span_days
-            true_tdee = round(obs["intake_kcal"] - ewma_daily_mass_kcal)
-            source = "ewma"
-        else:
-            true_tdee = obs["tdee_kcal"]
-            source = "observed"
+        true_tdee = obs["tdee_kcal"]
+        source = "observed"
     elif fallback_est is not None:
         true_tdee = round(fallback_est)
         source = "formula_or_watch"
@@ -199,6 +197,8 @@ def compute_tdee(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
         "watch_tdee_kcal": watch_tdee,
         "sensor_gap_kcal": sensor_gap,
         "source": source,
+        # Plus or minus, about 3 times in 4; None without a measure.
+        "margin_kcal": margin if source == "observed" else None,
         "confidence_pct": confidence_pct,
         "locked": locked,
         "weigh_days_30d": weigh_days_30d,
@@ -292,7 +292,7 @@ if __name__ == "__main__":
 
     full = compute_tdee(c, uid, "2026-12-17")
     assert not full["locked"] and full["confidence_pct"] >= 90
-    assert full["source"] == "ewma"
+    assert full["source"] == "observed" and full["margin_kcal"] <= 125
     assert 2350 <= full["true_tdee_kcal"] <= 2600, full
     assert full["watch_tdee_kcal"] == 2650 and full["sensor_gap_kcal"] < 0
     assert len(full["series"]) == 30

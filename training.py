@@ -1101,11 +1101,10 @@ def pending_feedback(
     for row in sorted(unrated, key=lambda r: r["date"]):
         if row["date"] != date:
             return row
-        done = conn.execute(
-            "SELECT 1 FROM exercise_sessions WHERE user_id = ? AND "
-            "local_date = ? LIMIT 1", (user_id, date),
-        ).fetchone()
+        import done_sessions
         import missed_sessions
+
+        done = done_sessions.done_on(conn, user_id, date)
 
         slot = missed_sessions.day_template(conn, user_id, date)
         try:
@@ -1279,6 +1278,20 @@ def compute_status(
     return "yellow"
 
 
+def _last_was_short(
+    conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
+) -> bool:
+    """Whether the last session of this type was the short version
+    (habits): half the work says nothing about being ready for more."""
+    import habits
+
+    row = conn.execute(
+        "SELECT MAX(local_date) AS day FROM coach_log WHERE user_id = ? AND "
+        "session_type = ? AND local_date < ? AND COALESCE(tier, 'train') = "
+        "'train'", (user_id, session_type, date)).fetchone()
+    return bool(row and row["day"] and habits.is_short(conn, user_id, row["day"]))
+
+
 def steady_progress(
     conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
     level: int,
@@ -1298,7 +1311,10 @@ def steady_progress(
         str | None: The reason, in French, or None.
     """
     import done_sessions
+    import habits
 
+    if _last_was_short(conn, user_id, session_type, date):
+        return None
     last = recent_feedback(conn, user_id, session_type, limit=1)
     if last and last[0] == "easy":
         return "ta derniere seance de ce type etait trop facile"
@@ -1314,7 +1330,8 @@ def steady_progress(
     if len(rows) < STEADY_SESSIONS:
         return None
     for row in rows:
-        if row["level"] != level or row["status"] == "red":
+        if (row["level"] != level or row["status"] == "red"
+                or habits.is_short(conn, user_id, row["local_date"])):
             return None
         rating = conn.execute(
             "SELECT rating FROM session_feedback WHERE user_id = ? AND "
@@ -1838,12 +1855,20 @@ def user_session_values(
     shows up everywhere and survives every morning.
     """
     import custom_moves
+    import habits
     import life_modes
+    import move_memory
 
     equipment = exercise_library.equipment_for(conn, user_id, date)
     values = session_values(
         session_type, level, session_cap_min(conn, user_id), date, equipment,
     )
+    # Each move at its own level, and not the ones they keep away from;
+    # a change made on the Programme page (custom_moves) comes after.
+    values = move_memory.apply_offsets(
+        conn, user_id, session_type, level, values,
+        session_cap_min(conn, user_id), date, equipment)
+    values = move_memory.apply_tastes(conn, user_id, values, date, equipment)
     circuit = (kettlebell_circuit(date, equipment)
                if session_type == "kettlebell" else "")
     values = custom_moves.apply(conn, user_id, session_type, values, circuit)
@@ -1854,6 +1879,8 @@ def user_session_values(
                    | joint_prehab.session_protected_muscles(conn, user_id, date))
         if injured:
             values = life_modes.filter_session_for_injuries(values, injured, equipment)
+        if habits.is_short(conn, user_id, date):
+            values = habits.shorten(values)
     return values
 
 
@@ -2006,6 +2033,8 @@ def progression_gate(
     feedback = recent_feedback(conn, user_id, session_type, limit=1)
     if feedback and feedback[0] == "hard":
         return "la derniere seance de ce type etait trop dure"
+    if _last_was_short(conn, user_id, session_type, date):
+        return "la derniere seance de ce type etait en version courte"
     since = (
         dt.date.fromisoformat(date)
         - dt.timedelta(days=LAST_SESSION_LOOKBACK_DAYS)
@@ -2028,18 +2057,17 @@ def progression_gate(
     if last and tracks:
         import done_sessions
 
-        # Done = an activity logged that day, or a rating given for it
-        # -- unless what was done is known to be something else -- or
-        # this type done on another day since (declared or recorded).
-        done = conn.execute(
-            "SELECT 1 FROM exercise_sessions WHERE user_id = ? AND "
-            "local_date = ? UNION SELECT 1 FROM session_feedback WHERE "
-            "user_id = ? AND local_date = ? LIMIT 1",
-            (user_id, last["local_date"], user_id, last["local_date"]),
-        ).fetchone()
+        # Done = a session-like activity that day (done_sessions: not a
+        # 10-minute one, not a ride) or a rating given for it -- unless
+        # what was done is known to be something else -- or this type
+        # done on another day since (declared or recorded).
         actual = done_sessions.done_on(conn, user_id, last["local_date"])
-        if actual and actual["session_type"] not in (None, session_type):
-            done = None
+        rated = conn.execute(
+            "SELECT 1 FROM session_feedback WHERE user_id = ? AND "
+            "local_date = ? LIMIT 1", (user_id, last["local_date"]),
+        ).fetchone()
+        done = (actual["session_type"] in (None, session_type) if actual
+                else bool(rated))
         day = dt.date.fromisoformat(last["local_date"])
         while not done and day < dt.date.fromisoformat(date) - dt.timedelta(days=1):
             day += dt.timedelta(days=1)
@@ -2948,6 +2976,14 @@ if __name__ == "__main__":
     skipped = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     assert skipped["level"] == 3, skipped
     assert "pas ete faite" in skipped["level_reason"], skipped
+    # A 10-minute activity that day is not the session: still held.
+    pc.execute(
+        "INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, "
+        "local_date, exercise_type) VALUES ('w1', ?, "
+        "'2026-10-02T18:00:00+00:00', '2026-10-02T18:10:00+00:00', "
+        "'2026-10-02', 79)", (pu,))
+    pc.commit()
+    assert "pas ete faite" in (progression_gate(pc, pu, "treadmill", D) or "")
     # A rating given for that day counts as done, logged or not.
     pc.execute(
         "INSERT INTO session_feedback (user_id, local_date, session_type, "

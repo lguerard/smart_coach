@@ -68,6 +68,7 @@ import meds
 import mfp_goals
 import nutrition_fixes
 import missed_sessions
+import move_memory
 import sent_log
 import session_history
 import settings_check
@@ -86,6 +87,7 @@ import coach_payload
 import db
 import desk
 import exercise_library
+import habits
 import llm
 import metrics
 import muscles
@@ -1241,6 +1243,7 @@ def guided_session(request: Request) -> HTMLResponse:
             "minutes": (values or {}).get("duration_min"),
             "already_done": bool(known and known["session_type"] in training.SESSION_LABEL_FR),
             "last_loads": last_loads,
+            "fb_moves": _feedback_moves(values or {}) if session_type else [],
             "default_weight_kg": equipment.get("kettlebell_kg"),
             "active_injuries": life_modes.active_injuries(conn, user_id, date),
             "active_travel": life_modes.active_travel(conn, user_id, date),
@@ -1266,12 +1269,14 @@ async def guided_session_done(request: Request):
         session_type = str(payload.get("session_type") or "")
         rpe = str(payload.get("rpe") or "")
         raw_logs = payload.get("logs") or payload.get("logs_json") or []
+        raw_moves = payload.get("moves") or []
         raw_date = payload.get("date")
     else:
         form = await request.form()
         session_type = str(form.get("session_type", ""))
         rpe = str(form.get("rpe", ""))
         raw_logs = form.get("logs_json") or "[]"
+        raw_moves = form.get("moves_json") or "[]"
         raw_date = form.get("date")
 
     # A session finished offline or started before midnight is sent when
@@ -1291,6 +1296,13 @@ async def guided_session_done(request: Request):
     log_res = {"logged": 0, "prs": []}
     if isinstance(entries, list) and entries:
         log_res = workout_logs.log_sets(conn, user_id, date, session_type or None, entries)
+    try:
+        moves = raw_moves if isinstance(raw_moves, list) else json.loads(str(raw_moves))
+    except ValueError:
+        moves = []
+    if moves and session_type in training.SESSION_LABEL_FR:
+        move_memory.record(conn, user_id, date, session_type, moves,
+                           entries if isinstance(entries, list) else [], rpe)
 
     if rpe in ("easy", "right", "hard") and session_type in training.SESSION_LABEL_FR:
         conn.execute(
@@ -1315,6 +1327,142 @@ async def guided_session_done(request: Request):
     if is_json:
         return JSONResponse({"ok": True, "note": note, **log_res})
     return RedirectResponse("/?" + urlencode({"note": note}), status_code=303)
+
+
+def _feedback_moves(values: dict) -> list[dict]:
+    """The session's library moves, for the move-by-move answers."""
+    return [{"slot": slot, "name": v.get("name", slot), "key": v.get("key")}
+            for slot, v in (values.get("variants") or {}).items()
+            if slot in exercise_library.LADDERS and slot in values]
+
+
+def _done_session(conn, user_id: int, date: str) -> tuple[str | None, dict]:
+    """A recent day's session as it was done: its type and its values."""
+    try:
+        age = (dt.date.fromisoformat(today_str(conn, user_id))
+               - dt.date.fromisoformat(date)).days
+    except ValueError:
+        return None, {}
+    if not 0 <= age < training.RATEABLE_DAYS:
+        return None, {}
+    row = next((x for x in training.rateable_sessions(
+        conn, user_id, date, days=1) if x["date"] == date), None)
+    if row is None:
+        return None, {}
+    return row["session_type"], training.user_session_values(
+        conn, user_id, row["session_type"], row["level"] or 0, date)
+
+
+@app.get("/seance/ressenti", response_class=HTMLResponse)
+def session_feeling(request: Request) -> HTMLResponse:
+    """How a session done with the watch felt, move by move: the guided
+    session's end screen for whoever did not use it."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    date = request.query_params.get("date") or today_str(conn, user_id)
+    kind, values = _done_session(conn, user_id, date)
+    if not kind:
+        return RedirectResponse("/sessions", status_code=303)
+    rated = conn.execute(
+        "SELECT rating FROM session_feedback WHERE user_id = ? AND local_date = ?",
+        (user_id, date)).fetchone()
+    return templates.TemplateResponse(request, "ressenti.html", {
+        "date": date, "title": training.SESSION_LABEL_FR[kind],
+        "rating": rated["rating"] if rated else "right",
+        "fb_moves": _feedback_moves(values)})
+
+
+@app.post("/seance/ressenti")
+async def session_feeling_save(request: Request):
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    date = str(form.get("date", ""))
+    kind, values = _done_session(conn, user_id, date)
+    if not kind:
+        return RedirectResponse("/sessions", status_code=303)
+    rating = str(form.get("rating", ""))
+    if rating in ("easy", "right", "hard"):
+        conn.execute(
+            "INSERT INTO session_feedback (user_id, local_date, session_type, "
+            "rating, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, "
+            "local_date) DO UPDATE SET rating = excluded.rating, created_at = "
+            "excluded.created_at",
+            (user_id, date, kind, rating, dt.datetime.now(dt.timezone.utc).isoformat()))
+        conn.commit()
+    move_memory.record(conn, user_id, date, kind, [
+        {"slot": m["slot"], "planned": m["key"],
+         "verdict": str(form.get(f"v:{m['slot']}", "")),
+         "avoid": form.get(f"avoid:{m['slot']}") == "1"}
+        for m in _feedback_moves(values)], [], rating)
+    return RedirectResponse("/?" + urlencode(
+        {"note": "Noté : la prochaine séance en tient compte, exercice par exercice."}),
+        status_code=303)
+
+
+@app.post("/programme/forget")
+async def programme_forget(request: Request):
+    """Take back what was learned of a move (move_memory.forget)."""
+    form = await request.form()
+    move_memory.forget(
+        get_conn(), current_user_id(request), str(form.get("move_key", "")),
+        str(form.get("session_type", "")), str(form.get("slot", "")))
+    return RedirectResponse("/programme?saved=1", status_code=303)
+
+
+@app.post("/today/short")
+async def today_short(request: Request):
+    """Tonight's session in about fifteen minutes, or back to the full
+    one; the watch and the calendar follow."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    username = request.session["username"]
+    date = today_str(conn, user_id)
+    conn.close()
+    form = await request.form()
+    on = form.get("on") == "1"
+
+    def _run():
+        worker_conn = db.connect()
+        try:
+            wanted = day_actions.target(worker_conn, user_id, date)
+            if not wanted or wanted["tier"] != training.TIER_TRAIN or not wanted["kind"]:
+                return None
+            habits.set_short(worker_conn, user_id, date, on)
+            return day_actions.push_today(worker_conn, user_id, username, date)
+        finally:
+            worker_conn.close()
+
+    pushed = await run_in_threadpool(_run)
+    if pushed is None:
+        return RedirectResponse("/", status_code=303)
+    said = "Version courte ce soir." if on else "Séance complète ce soir."
+    return RedirectResponse("/?" + urlencode(
+        {"pushed": f"{said} {day_actions.push_summary(pushed)}".strip()}), status_code=303)
+
+
+@app.post("/habits/{choice}")
+async def habit_answer(choice: str, request: Request, background: BackgroundTasks):
+    """The day that keeps being skipped: moved for good, or kept."""
+    conn = get_conn()
+    user_id = current_user_id(request)
+    form = await request.form()
+    try:
+        source = int(str(form.get("from", "")))
+        target = int(str(form.get("to") or -1))
+    except ValueError:
+        return RedirectResponse("/", status_code=303)
+    note = None
+    if choice == "move" and habits.move_day(conn, user_id, source, target):
+        note = (f"Séance du {habits.DAYS_FR[source]} déplacée au "
+                f"{habits.DAYS_FR[target]}, chaque semaine.")
+        replanned = _schedule_replan(conn, user_id, background)
+        note += f" {replanned}" if replanned else ""
+    elif choice == "keep":
+        habits.keep(conn, user_id, source, today_str(conn, user_id))
+        note = "Noté : je garde ce jour et je n'en reparle pas avant 4 semaines."
+    return RedirectResponse("/" + ("?" + urlencode({"note": note}) if note else ""),
+                            status_code=303)
 
 
 @app.post("/water/add")
@@ -1638,6 +1786,9 @@ def home(request: Request) -> HTMLResponse:
             "steady_sessions": training.STEADY_SESSIONS,
             "heavier_bell": training.heavier_bell_hint(conn, user_id),
             "progress_offer": progression_choice.offer(conn, user_id, date),
+            "habit": habits.skipped_day(conn, user_id, date),
+            "short_today": habits.is_short(conn, user_id, date),
+            "short_min": habits.SHORT_MIN,
             "due_meds": due_meds,
             "yesterday_session": yesterday_session,
             "recovery_fig": mctx["recovery_fig"], "tired": mctx["tired"],
@@ -3220,6 +3371,15 @@ def _programme_blocks(conn: sqlite3.Connection, user_id: int) -> list[dict]:
                 day, {**equipment, **({"kettlebell_circuits": circuit}
                                       if circuit else {})},
             )
+            # Each move at its own level, without the avoided ones: what
+            # the session will really be (move_memory).
+            base = move_memory.apply_offsets(
+                conn, user_id, session_type, level, base,
+                training.session_cap_min(conn, user_id), day,
+                {**equipment, **({"kettlebell_circuits": circuit} if circuit else {})},
+                today_too=True)
+            base = move_memory.apply_tastes(conn, user_id, base, None, equipment)
+            steps = move_memory.offsets(conn, user_id, session_type)
             removed = custom_moves.removed_for(conn, user_id, session_type, circuit)
             fixed = custom_moves.overrides_for(conn, user_id, session_type, circuit)
             swaps = custom_moves.swaps_for(conn, user_id, session_type, circuit)
@@ -3239,7 +3399,8 @@ def _programme_blocks(conn: sqlite3.Connection, user_id: int) -> list[dict]:
                           if a["key"] != variants.get(slot, {}).get("key")],
                  "unit": exercise_library.ladder(slot, equipment)["unit"],
                  "amount": f"{fixed.get(slot, value)}{' s' if slot.endswith('_sec') else ''}",
-                 "fixed": slot in fixed,
+                 "fixed": slot in fixed, "step": steps.get(slot, 0),
+                 "instead_of": variants.get(slot, {}).get("instead_of"),
                  "removed": slot in removed}
                 for slot, value in base.items()
                 if slot in exercise_library.LADDERS
@@ -3325,6 +3486,7 @@ def programme_page(request: Request) -> HTMLResponse:
             "week": week, "level_max": training.LEVEL_MAX,
             "blocks": _programme_blocks(conn, user_id),
             "picker": custom_moves.GARMIN_PICKER,
+            "avoided_moves": move_memory.avoided(conn, user_id),
             "session_label_fr": training.SESSION_LABEL_FR,
             "error": request.query_params.get("error"),
             "saved": request.query_params.get("saved") is not None,

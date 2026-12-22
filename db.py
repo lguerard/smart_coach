@@ -823,6 +823,38 @@ CREATE TABLE IF NOT EXISTS level_days (
     PRIMARY KEY (user_id, session_type, local_date)
 );
 
+-- How each move of a guided session felt (move_memory): its own level
+-- is read back from these.
+CREATE TABLE IF NOT EXISTS move_feedback (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    session_type TEXT NOT NULL,
+    slot TEXT NOT NULL,
+    move_key TEXT NOT NULL,
+    verdict TEXT NOT NULL CHECK (verdict IN ('easy', 'ok', 'hard')),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, local_date, session_type, slot)
+);
+
+-- Moves replaced, skipped or marked to avoid (move_memory).
+CREATE TABLE IF NOT EXISTS move_taste (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    session_type TEXT NOT NULL,
+    slot TEXT NOT NULL,
+    move_key TEXT NOT NULL,
+    signal TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, local_date, session_type, slot, move_key)
+);
+
+-- Evenings whose session is done in its short version (habits).
+CREATE TABLE IF NOT EXISTS short_days (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    local_date TEXT NOT NULL,
+    PRIMARY KEY (user_id, local_date)
+);
+
 CREATE TABLE IF NOT EXISTS slot_swaps (
     user_id INTEGER NOT NULL REFERENCES users(id),
     session_type TEXT NOT NULL,

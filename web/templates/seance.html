@@ -129,6 +129,7 @@
     <input type="hidden" name="session_type" value="{{ session_type }}">
     <input type="hidden" name="date" value="{{ date }}">
     <input type="hidden" name="logs_json" id="g-logs-json" value="[]">
+    <input type="hidden" name="moves_json" id="g-moves-json" value="[]">
     <div class="sc-tile p-3.5 space-y-2 text-center">
       <p class="caption">Ressenti de la séance (optionnel)</p>
       <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Ressenti RPE">
@@ -143,6 +144,7 @@
         </label>
       </div>
     </div>
+    {% if fb_moves %}{% include "_move_feedback.html" %}{% endif %}
     <button class="btn btn-primary w-full justify-center" id="g-submit-done">{{ icon('check', 15) }} La noter faite &amp; enregistrer</button>
   </form>
   <p id="g-offline-msg" class="text-xs p-3 rounded-xl hidden" style="background: var(--accent-soft); color: var(--accent-text);"></p>
@@ -245,6 +247,8 @@
           move_key: mk,
           move_name: s.name,
           set_index: s.round || 1,
+          slot: s.slot || null,
+          asked: s.amount,
           weight_kg: (!isNaN(wVal) && wVal > 0) ? wVal : null,
           reps: s.unit === 'reps' && !isNaN(rVal) && rVal > 0 ? rVal : null,
           duration_sec: s.unit === 's' && !isNaN(rVal) && rVal > 0 ? rVal : null,
@@ -344,8 +348,27 @@
     $('g-rest-minus').addEventListener('click', () => adjustRest(-15));
     $('g-rest-plus').addEventListener('click', () => adjustRest(15));
 
-    const next = () => {
-      captureCurrentLog();
+    // What each move was like, for the next sessions (move_memory): the
+    // one done in its place, passed every time, and the answers given.
+    const did = {}, passed = {};
+    const buildMoves = () => {
+      const first = {};
+      steps.forEach((s) => { if (s.kind === 'move' && s.slot && !first[s.slot]) first[s.slot] = s; });
+      return Object.values(first).map((s) => {
+        const row = document.querySelector(`[data-fb-slot="${CSS.escape(s.slot)}"]`);
+        const verdict = row && row.querySelector('input[type=radio]:checked');
+        const avoid = row && row.querySelector('input[type=checkbox]');
+        return {
+          slot: s.slot, planned: s.art, done: shown(s).art,
+          verdict: verdict ? verdict.value : '', avoid: !!(avoid && avoid.checked),
+          skipped: !did[s.slot] && !!passed[s.slot],
+        };
+      });
+    };
+    const next = (skipped = false) => {
+      const s = steps[i];
+      if (skipped === true) delete perfLogs[i]; else captureCurrentLog();
+      if (s.kind === 'move' && s.slot) (skipped === true ? passed : did)[s.slot] = true;
       if (i >= steps.length - 1) return finish();
       i += 1; show();
     };
@@ -356,6 +379,11 @@
       const minutes = Math.max(1, Math.round((Date.now() - started) / 60000));
       const logList = Object.values(perfLogs);
       if ($('g-logs-json')) $('g-logs-json').value = JSON.stringify(logList);
+      // The answers are about the moves really done.
+      steps.forEach((s) => {
+        const row = s.slot && document.querySelector(`[data-fb-slot="${CSS.escape(s.slot)}"]`);
+        if (row) row.querySelector('[data-fb-name]').textContent = shown(s).name;
+      });
       $('g-total').textContent = `${moves} exercices en ${minutes} min`;
       if (logList.length && $('g-end-summary')) {
         $('g-end-summary').textContent = `${logList.length} série(s) saisie(s) prête(s) à être enregistrée(s).`;
@@ -368,8 +396,8 @@
       $('g-start').hidden = true; $('g-player').hidden = false;
       show();
     });
-    $('g-done').addEventListener('click', next);
-    $('g-skip').addEventListener('click', next);
+    $('g-done').addEventListener('click', () => next());
+    $('g-skip').addEventListener('click', () => next(true));
     $('g-prev').addEventListener('click', () => { captureCurrentLog(); if (i > 0) { i -= 1; show(); } });
     $('g-pause').addEventListener('click', () => {
       paused = !paused;
@@ -384,6 +412,7 @@
     const endForm = $('g-end-form');
     if (endForm) {
       endForm.addEventListener('submit', async (e) => {
+        $('g-moves-json').value = JSON.stringify(buildMoves());
         if (navigator.onLine) return;
         e.preventDefault();
         const rpeChecked = endForm.querySelector('input[name="rpe"]:checked');
@@ -392,6 +421,7 @@
           date: sessionDate,  // sent later: it counts for the day it was done
           rpe: rpeChecked ? rpeChecked.value : 'right',
           logs: Object.values(perfLogs),
+          moves: buildMoves(),
         };
         try {
           const k = 'smartcoach.pending_done';

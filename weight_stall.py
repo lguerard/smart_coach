@@ -83,17 +83,21 @@ def diagnose(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict
     the goal is not to lose, or the data cannot say).
 
     Returns:
-        dict | None: ``weekly_kg`` (slope over four weeks), ``weigh_days``,
+        dict | None: ``weekly_kg`` (the weight's slope), ``weigh_days``,
         ``observed`` (progress.observed_tdee) and ``logged_target_kcal``
-        -- what to log a day for the goal, as logged -- when four weeks
-        of log allow it, ``reasons``: ``[{key, title, evidence, action,
+        -- what to log a day for the goal, as logged -- when the
+        weigh-ins and the log are enough for a precise one, ``weeks`` the
+        slope covers, ``reasons``: ``[{key, title, evidence, action,
         kcal, good}]`` most to least likely (``kcal`` = the reason's
         weight in kcal a day, an estimate), and ``few_weigh_ins``.
     """
     goal = _number(db.get_setting(conn, user_id, "weekly_weight_change_kg"))
     if not goal or goal >= 0:
         return None
-    rate = progress._weekly_rate_kg(conn, user_id, date, WINDOW_DAYS)
+    observed = progress.observed_tdee(conn, user_id, date)
+    # The rate of the same weigh-ins as the expenditure shown with it.
+    rate = (observed["weekly_kg"] if observed
+            else progress._weekly_rate_kg(conn, user_id, date, WINDOW_DAYS))
     if rate is None or rate <= -STALL_KG_PER_WEEK:
         return None
     window = _days(date, 0, WINDOW_DAYS)
@@ -103,7 +107,6 @@ def diagnose(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict
     targets = progress.macro_targets(conn, user_id, date)
     target = targets.get("calorie_target_kcal")
     estimate = targets.get("tdee_estimate_kcal")
-    observed = progress.observed_tdee(conn, user_id, date)
     deficit = round(-goal * progress.KCAL_PER_KG_BODY_MASS / 7)
     reasons: list[dict] = []
 
@@ -185,7 +188,7 @@ def diagnose(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict
                            "déficit par jour. Garde un repas libre, pas deux jours."),
             })
 
-    if observed and estimate:
+    if observed and observed["precise"] and estimate:
         gap = estimate - observed["tdee_kcal"]
         if gap >= LOG_GAP_KCAL:
             reasons.append({
@@ -231,10 +234,14 @@ def diagnose(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict
         "few_weigh_ins": weigh_days < FEW_WEIGH_INS, "reasons": reasons,
         "deficit_kcal": deficit,
     }
+    out["weeks"] = observed["weeks"] if observed else WINDOW_DAYS // 7
     if observed:
         out["observed"] = observed
-        out["logged_target_kcal"] = max(progress.CALORIE_FLOOR_KCAL,
-                                        observed["tdee_kcal"] - deficit)
+        # No figure to aim for from weigh-ins too sparse to give one: it
+        # moved by 250 kcal with the luck of the mornings.
+        if observed["precise"]:
+            out["logged_target_kcal"] = max(progress.CALORIE_FLOOR_KCAL,
+                                            observed["tdee_kcal"] - deficit)
     return out
 
 

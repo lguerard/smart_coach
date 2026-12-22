@@ -275,7 +275,7 @@
 {% set hl = home_layout if home_layout is defined else {'order': ['todo', 'session', 'biometrics', 'tags', 'bottom'], 'hidden': []} %}
 <div id="home-sections" class="flex flex-col gap-5">
 {# ---------- Unified À faire maintenant ---------- #}
-{% set todo_count = (1 if ask_sleep and not sleep_felt else 0) + (due_meds | length) + (1 if pending_feedback else 0)
+{% set todo_count = (1 if ask_sleep and not sleep_felt else 0) + (due_meds | length) + (1 if pending_feedback else 0) + (1 if habit else 0)
                     + (1 if progress_offer else 0) + (1 if heavier_bell and not progress_offer else 0) %}
 <div data-home-card="todo" style="order: {{ hl.order.index('todo') }}"{% if 'todo' in hl.hidden or not (todo_count or ask_sleep) %} hidden{% endif %}>
 {% if todo_count or ask_sleep %}
@@ -333,6 +333,7 @@
       </p>
       <p class="text-xs mt-1" style="color: var(--muted);">
         Ta réponse pèse sur le niveau des prochaines séances de ce type — c'est le seul signal qui vienne de toi et pas d'un capteur.
+        <a href="/seance/ressenti?date={{ pending_feedback.date }}" class="link">Dire exercice par exercice</a> ·
         <a href="/sessions#notes" class="link">Noter un autre jour</a>
       </p>
       <form method="post" action="/feedback" class="grid grid-cols-3 gap-2 mt-3">
@@ -353,6 +354,29 @@
       </form>
       <p class="text-xs mt-1.5" style="color: var(--muted);">Pas faite : rien à rattraper, la prochaine reste au même niveau.</p>
       {% endif %}
+    </div>
+    {% endif %}
+
+    {% if habit %}
+    <div class="todo-item text-sm" id="habitude">
+      <p class="card-title">{{ icon('calendar', 16) }} Le {{ habit.day }} ne te va pas ?</p>
+      <p class="text-xs mt-1" style="color: var(--text-secondary);">
+        La séance {{ habit.label | lower }} du {{ habit.day }} a sauté {{ habit.missed }} fois sur {{ habit.planned }} en deux mois.
+        Un autre jour marcherait peut-être mieux. Les soirs courts, la version de {{ short_min }} minutes compte aussi.
+      </p>
+      <div class="flex flex-wrap gap-2 mt-3">
+        {% if habit.to %}
+        <form method="post" action="/habits/move">
+          <input type="hidden" name="from" value="{{ habit.weekday }}">
+          <input type="hidden" name="to" value="{{ habit.to.weekday }}">
+          <button class="btn btn-primary btn-sm">Déplacer au {{ habit.to.day }}{% if habit.to.title %} ({{ habit.to.title | lower }}){% endif %}</button>
+        </form>
+        {% endif %}
+        <form method="post" action="/habits/keep">
+          <input type="hidden" name="from" value="{{ habit.weekday }}">
+          <button class="btn btn-sm">Garder le {{ habit.day }}</button>
+        </form>
+      </div>
     </div>
     {% endif %}
 
@@ -520,6 +544,12 @@
     <div class="mt-5 pt-4 flex flex-wrap items-center gap-2.5" style="border-top: 1px solid var(--border);">
       {% if tier in ('train', 'recovery') or anyway %}
       <a href="/seance" class="btn btn-primary">{{ icon('play', 14) }} Faire la séance guidée</a>
+      {% endif %}
+      {% if (tier == 'train' and values) or anyway %}
+      <form method="post" action="/today/short" class="inline-flex">
+        <input type="hidden" name="on" value="{{ '0' if short_today else '1' }}">
+        <button class="btn" title="{{ 'Reprendre la séance entière' if short_today else 'Mêmes exercices, moins de tours. Le niveau ne bouge pas.' }}">{{ icon('zap', 14) }} {{ 'Séance complète' if short_today else 'Version courte (' ~ short_min ~ ' min)' }}</button>
+      </form>
       {% endif %}
       {% if tier == 'train' and values and values.variants %}
       <form method="post" action="/programme/push" class="inline-flex">

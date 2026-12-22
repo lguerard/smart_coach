@@ -177,6 +177,21 @@
 </div>
 {% endif %}
 
+{% if avoided_moves %}
+<div class="card p-5" id="a-eviter">
+  <h2 class="card-title mb-1">{{ icon('x', 16) }} Exercices que tu évites</h2>
+  <p class="text-xs mb-2.5" style="color: var(--muted);">Marqués « à éviter », ou remplacés ou passés plusieurs fois. Un autre mouvement du même genre prend leur place quand il y en a un.</p>
+  <ul class="flex flex-wrap gap-2 text-sm">
+    {% for m in avoided_moves %}
+    <li><form method="post" action="/programme/forget">
+      <input type="hidden" name="move_key" value="{{ m.key }}">
+      <button class="btn btn-sm" title="Le reproposer">{{ m.name }} · Reproposer</button>
+    </form></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 {% if watch_edits %}
 <div class="card p-5">
   <h2 class="card-title mb-1">{{ icon('watch', 16) }} Repris de Garmin</h2>
@@ -348,6 +363,16 @@
               {% if m.fixed %}<span class="text-xs" style="color: var(--muted);"> · fixé Garmin</span>{% endif %}
             </p>
             {% if m.swapped %}<p class="text-[11px]" style="color: var(--violet);">{{ icon('refresh', 11) }} remplace « {{ m.planned_name }} »</p>{% endif %}
+            {% if m.instead_of and not m.swapped %}<p class="text-[11px]" style="color: var(--violet);">à la place de « {{ m.instead_of }} », que tu évites</p>{% endif %}
+            {% if m.step and not m.removed %}
+            <form method="post" action="/programme/forget" class="text-[11px]" style="color: var(--accent-text);">
+              <input type="hidden" name="session_type" value="{{ b.type }}">
+              <input type="hidden" name="slot" value="{{ m.slot }}">
+              {{ icon('trending-up' if m.step > 0 else 'shield', 11) }}
+              {{ m.step | abs }} niveau{{ 'x' if m.step | abs > 1 }} {{ 'au-dessus' if m.step > 0 else 'en dessous' }} de la séance, d'après tes retours
+              <button class="link bg-transparent border-0 p-0 cursor-pointer">Remettre à zéro</button>
+            </form>
+            {% endif %}
             {% if not m.removed %}
             <div class="flex flex-wrap gap-x-3 mt-0.5">
               {% if m.cue %}

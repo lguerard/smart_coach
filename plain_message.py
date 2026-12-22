@@ -474,6 +474,32 @@ def _changes_block(brief: dict, fr: bool) -> str:
     return text
 
 
+def _about_you_line(brief: dict) -> str:
+    """The facts of ``about_you`` that need no judgement to be said: sore
+    zones, joints, a trip, a day often skipped. The free notes are left
+    to the model."""
+    you = brief.get("about_you") or {}
+
+    def day(iso: Optional[str]) -> str:
+        return f" (jusqu'au {iso[8:10]}/{iso[5:7]})" if iso else ""
+
+    parts = []
+    zones = [z["zone"].lower() + day(z.get("until"))
+             for z in you.get("sore_zones") or [] if z.get("zone")]
+    if zones:
+        parts.append(f"Séance adaptée à ta zone sensible : {_and(zones)}. "
+                     "Si la douleur dure ou augmente, consulte.")
+    if you.get("joints"):
+        parts.append("À ménager : " + ", ".join(you["joints"]) + ".")
+    trip = you.get("travel")
+    if trip:
+        parts.append(f"En déplacement ({trip['label']}){day(trip.get('until'))}"
+                     + (" : séance sans matériel." if trip.get("bodyweight_only") else "."))
+    if you.get("habit"):
+        parts.append(you["habit"]["text"])
+    return " ".join(parts)
+
+
 def card(brief: dict) -> str:
     """The morning message, without a model, from a ``coach_brief`` brief:
     yesterday reviewed, what changes tonight and why, then tonight.
@@ -513,6 +539,10 @@ def card(brief: dict) -> str:
                       + ", ".join(body["illness_signs"])
                       + (". Si de vrais symptômes arrivent, consulte."
                          if fr else ". If real symptoms show up, see a doctor."))
+
+    you = _about_you_line(brief) if fr else ""
+    if you:
+        blocks.append(you)
 
     # What changes, and why.
     changes = _changes_block(brief, fr) or _level_line(session, body, fr)
@@ -796,4 +826,10 @@ if __name__ == "__main__":
     assert "Poids : +0,2 kg sur la semaine (98,4 kg en moyenne)." in sunday, sunday
     assert "Tour de taille : -2,0 cm en 28 jours (110,5 cm) : le tour de taille " \
         "baisse" in sunday, sunday
+    said = _about_you_line({"about_you": {
+        "sore_zones": [{"zone": "Genou", "until": "2026-12-28"}],
+        "travel": {"label": "Lyon", "until": None, "bodyweight_only": True},
+        "notes": ["secret"]}})
+    assert "genou (jusqu'au 28/12)" in said and "sans matériel" in said, said
+    assert "secret" not in said and _about_you_line({}) == ""
     print("plain_message.py: all checks passed")

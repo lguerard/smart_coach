@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Ressenti - Smart Coach{% endblock %}
+{% block container %}max-w-3xl{% endblock %}
+{% block content %}
+<section class="card p-6">
+  <p class="caption">Séance du {{ date[8:10] }}/{{ date[5:7] }}</p>
+  <h1 class="welcome-title mt-1">{{ title }}</h1>
+  <form method="post" action="/seance/ressenti" class="space-y-4 mt-4 max-w-md">
+    <input type="hidden" name="date" value="{{ date }}">
+    <div class="sc-tile p-3.5 space-y-2 text-center">
+      <p class="caption">Dans l'ensemble</p>
+      <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Ressenti de la séance">
+        {% for value, label in [('easy', 'Trop facile'), ('right', 'Au bon niveau'), ('hard', 'Trop dure')] %}
+        <label class="option btn btn-sm justify-center cursor-pointer">
+          <input type="radio" name="rating" value="{{ value }}" class="sr-only" {{ 'checked' if rating == value }}> {{ label }}
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% if fb_moves %}{% include "_move_feedback.html" %}{% endif %}
+    <button class="btn btn-primary w-full justify-center">{{ icon('check', 15) }} Enregistrer</button>
+  </form>
+</section>
+{% endblock %}

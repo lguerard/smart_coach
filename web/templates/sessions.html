@@ -92,6 +92,7 @@
             {% endif %}
             {% if r.done and r.done.source == 'detected' %}· reconnue sur la montre{% elif r.done and r.done.source == 'declared' %}· déclarée{% endif %}
             {% if r.rating is none %}· <span style="color: var(--warning);">pas encore notée</span>{% endif %}
+            {% if r.session_type != 'treadmill' %}· <a href="/seance/ressenti?date={{ r.date }}" class="link">exercice par exercice</a>{% endif %}
           </p>
         </div>
         <div class="seg" role="group" aria-label="Note de la séance du {{ r.date }}">

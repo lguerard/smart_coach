@@ -535,6 +535,47 @@ def changes_brief(payload: dict) -> dict:
     return changes
 
 
+# Notes and rules handed to the message: the latest ones, kept short.
+ABOUT_YOU_NOTES = 5
+ABOUT_YOU_CHARS = 200
+
+
+def about_you(payload: dict) -> dict:
+    """What the person told the coach and the message must respect:
+    sore zones, painful joints, a trip, their notes, the rules their own
+    tests gave, the test under way.
+
+    All of it was stored and put in the payload, but the message is
+    written from the brief alone, which never carried any of it.
+
+    Returns:
+        dict: only the keys with something in them: ``sore_zones``
+        (``{zone, note, until}``), ``joints`` (reasons), ``travel``
+        (``{label, until, bodyweight_only}``), ``notes``, ``rules``,
+        ``test`` (``{title, day}``).
+    """
+    def short(texts) -> list[str]:
+        return [str(t).strip()[:ABOUT_YOU_CHARS] for t in texts or []
+                if str(t or "").strip()][:ABOUT_YOU_NOTES]
+
+    trip = payload.get("active_travel")
+    out = {
+        "sore_zones": [
+            {k: v for k, v in (("zone", z.get("zone")),
+                               ("note", (z.get("note") or "")[:ABOUT_YOU_CHARS]),
+                               ("until", z.get("jusqu_au"))) if v}
+            for z in payload.get("active_injuries") or []],
+        "joints": short(payload.get("joint_alerts")),
+        "travel": {"label": trip.get("label"), "until": trip.get("jusqu_au"),
+                   "bodyweight_only": bool(trip.get("poids_du_corps"))} if trip else None,
+        "notes": short(payload.get("coach_memories")),
+        "rules": short(payload.get("playbook_rules")),
+        "test": payload.get("active_experiment"),
+        "habit": payload.get("habit"),
+    }
+    return {k: v for k, v in out.items() if v}
+
+
 def build_brief(payload: dict) -> dict:
     """Reduce the full payload to what the message is written from.
 
@@ -610,6 +651,9 @@ def build_brief(payload: dict) -> dict:
     changes = changes_brief(payload)
     if changes:
         brief["changes"] = changes
+    you = about_you(payload)
+    if you:
+        brief["about_you"] = you
     return brief
 
 
@@ -923,4 +967,15 @@ if __name__ == "__main__":
         "value": 7300, "goal": 10000, "verdict": "close"}}})
     assert "pas" not in close["wins"] and "pas" not in close["misses"], close
     assert close["steps"] == {"value": 7300, "goal": 10000}, close
+    # What the person told the coach reaches the message.
+    told = build_brief(_payload(
+        active_injuries=[{"zone": "genou", "note": "", "jusqu_au": "2026-10-20"}],
+        coach_memories=["n'aime pas courir", "", "x" * 900],
+        playbook_rules=["pas de cafe apres 14 h"],
+        active_travel={"label": "Lyon", "jusqu_au": "2026-10-08", "poids_du_corps": True}))
+    you = told["about_you"]
+    assert you["sore_zones"] == [{"zone": "genou", "until": "2026-10-20"}], you
+    assert you["notes"][0] == "n'aime pas courir" and len(you["notes"]) == 2, you
+    assert len(you["notes"][1]) == ABOUT_YOU_CHARS and you["travel"]["bodyweight_only"], you
+    assert "about_you" not in build_brief(_payload())
     print("coach_brief.py: all checks passed")

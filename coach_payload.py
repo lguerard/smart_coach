@@ -83,6 +83,7 @@ def build_payload(
         )
     import coach_brain
     import experiments as exp_mod
+    import habits
     import joint_prehab
     import longevity
     import tdee_engine
@@ -175,6 +176,10 @@ def build_payload(
             "title": active_exp["title"],
             "day": f"{active_exp['day_num']}/{active_exp['target_days']}",
         }} if active_exp else {}),
+        # A weekday whose session is skipped more often than not.
+        **({"habit": habit} if today_session.get("tier", "train") == "train"
+           and scheduled in training.SESSION_LABEL_FR
+           and (habit := habits.for_morning(conn, user_id, today)) else {}),
         **({"playbook_rules": [r["rule"] for r in playbook[:5]]} if playbook else {}),
         **metrics.history_snapshot(conn, user_id, today),
     }

@@ -1196,7 +1196,8 @@ def history_snapshot(
             "tier": row["tier"] or "train",
             "done": (
                 actual["session_type"] != done_sessions.NOTHING if declared
-                else row["local_date"] in done_min
+                # A 10-minute activity is no session (done_sessions).
+                else bool(actual)
             ),
             "done_type": actual["session_type"] if actual else None,
             "duration_min": done_min.get(row["local_date"], 0),

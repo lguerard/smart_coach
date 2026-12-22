@@ -12,6 +12,7 @@ that person's rows/settings only.
 """
 
 import datetime as dt
+import math
 import sqlite3
 from typing import Optional
 
@@ -503,12 +504,77 @@ def exercise_kcal_per_day(
 KCAL_PER_KG_BODY_MASS = 7700  # standard energy-balance heuristic
 
 # The expenditure the weight actually shows (observed_tdee): over four
-# weeks, at least this many logged days, each looking complete.
-OBSERVED_WINDOW_DAYS = 28
-OBSERVED_MIN_DAYS = 14
+# weeks, half of the days logged at least, each looking complete. With
+# too few weigh-ins four weeks cannot tell (a scale moves half a kilo
+# from one morning to the next for no reason), so six then eight weeks
+# are tried before giving up on a precise figure.
+OBSERVED_WINDOWS_DAYS = (28, 42, 56)
+OBSERVED_MIN_LOGGED_SHARE = 0.5
 OBSERVED_MIN_DAY_KCAL = 1000
+# A morning's weight around its trend, at least this (water, salt, the
+# meal of the day before): a short lucky series is not a quiet scale.
+SCALE_NOISE_KG = 0.4
+# The margin holds about 3 times in 4 (simulated); above this one, the figure is
+# shown as a rough idea and no target is built on it.
+MARGIN_Z = 1.3
+OBSERVED_PRECISE_KCAL = 125
 # A cut never goes below this, whatever the measures say.
 CALORIE_FLOOR_KCAL = 1500
+
+
+def _slope_error_kg_per_day(series: list[tuple[str, float]]) -> Optional[float]:
+    """Standard error of a weight series' slope, kg a day."""
+    if len(series) < 2:
+        return None
+    first = dt.date.fromisoformat(series[0][0])
+    xs = [(dt.date.fromisoformat(d) - first).days for d, _ in series]
+    ys = [kg for _, kg in series]
+    mean_x, mean_y = sum(xs) / len(xs), sum(ys) / len(ys)
+    spread = sum((x - mean_x) ** 2 for x in xs)
+    if not spread:
+        return None
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / spread
+    noise = SCALE_NOISE_KG
+    if len(series) > 2:
+        left = sum((y - mean_y - slope * (x - mean_x)) ** 2 for x, y in zip(xs, ys))
+        noise = max(noise, math.sqrt(left / (len(series) - 2)))
+    return noise / math.sqrt(spread)
+
+
+def _observed_over(
+    conn: sqlite3.Connection, user_id: int, date: str, window: int,
+) -> Optional[dict]:
+    """:func:`observed_tdee` over one window, with its margin."""
+    end = (dt.date.fromisoformat(date) - dt.timedelta(days=1)).isoformat()
+    start = (dt.date.fromisoformat(date) - dt.timedelta(days=window)).isoformat()
+    days = [
+        row["kcal"] for row in conn.execute(
+            "SELECT SUM(calories) AS kcal FROM nutrition WHERE user_id = ? "
+            "AND local_date BETWEEN ? AND ? GROUP BY local_date "
+            "HAVING SUM(calories) >= ?",
+            (user_id, start, end, OBSERVED_MIN_DAY_KCAL),
+        )
+    ]
+    if len(days) < window * OBSERVED_MIN_LOGGED_SHARE:
+        return None
+    weekly = _weekly_rate_kg(conn, user_id, date, window)
+    error = _slope_error_kg_per_day(
+        _daily_series(conn, user_id, "weight", "kg", start, date))
+    if weekly is None or error is None:
+        return None
+    intake = sum(days) / len(days)
+    # The days not logged are guessed from the logged ones.
+    spread = math.sqrt(sum((k - intake) ** 2 for k in days) / (len(days) - 1))
+    unlogged = max(0.0, 1 - len(days) / window)
+    food_error = spread / math.sqrt(len(days)) * math.sqrt(unlogged)
+    margin = MARGIN_Z * math.hypot(error * KCAL_PER_KG_BODY_MASS, food_error)
+    return {
+        "tdee_kcal": round(intake - weekly * KCAL_PER_KG_BODY_MASS / 7),
+        "intake_kcal": round(intake), "weekly_kg": round(weekly, 2),
+        "days": len(days), "margin_kcal": round(margin),
+        "precise": margin <= OBSERVED_PRECISE_KCAL,
+        "window_days": window, "weeks": window // 7,
+    }
 
 
 def observed_tdee(
@@ -516,6 +582,8 @@ def observed_tdee(
 ) -> Optional[dict]:
     """What the person really burns, from what they log and what the
     scale does: average intake minus the energy of the weight change.
+    The one figure every page uses (tdee_engine, weight_stall, the
+    recalibration).
 
     The watch's expenditure and the food diary can both be off -- the
     watch tends to count high, a diary tends to miss things -- and a
@@ -525,34 +593,26 @@ def observed_tdee(
     the day costs about 2100 kcal *as logged*, and a deficit set from
     it is a real one.
 
+    It is only as good as the weigh-ins: with one every four days, four
+    weeks gave anything from 1730 to 2380 for a real 2100. So it comes
+    with its margin, over the shortest window whose margin is good
+    enough, and says when none is (``precise``).
+
     Returns:
-        dict | None: ``tdee_kcal``, ``intake_kcal`` (logged average),
-        ``weekly_kg`` (the weight's slope), ``days`` (days logged), or
-        None with fewer than ``OBSERVED_MIN_DAYS`` complete-looking days
-        or no weight trend over the window.
+        dict | None: ``tdee_kcal``, ``margin_kcal`` (plus or minus, about
+        3 times in 4), ``precise``, ``intake_kcal`` (logged average),
+        ``weekly_kg`` (the weight's slope), ``days`` (days logged),
+        ``window_days`` and ``weeks``; None with too few complete-looking
+        days or no weight trend.
     """
-    end = (dt.date.fromisoformat(date) - dt.timedelta(days=1)).isoformat()
-    start = (dt.date.fromisoformat(date)
-             - dt.timedelta(days=OBSERVED_WINDOW_DAYS)).isoformat()
-    days = [
-        row["kcal"] for row in conn.execute(
-            "SELECT SUM(calories) AS kcal FROM nutrition WHERE user_id = ? "
-            "AND local_date BETWEEN ? AND ? GROUP BY local_date "
-            "HAVING SUM(calories) >= ?",
-            (user_id, start, end, OBSERVED_MIN_DAY_KCAL),
-        )
-    ]
-    if len(days) < OBSERVED_MIN_DAYS:
-        return None
-    weekly = _weekly_rate_kg(conn, user_id, date, OBSERVED_WINDOW_DAYS)
-    if weekly is None:
-        return None
-    intake = sum(days) / len(days)
-    return {
-        "tdee_kcal": round(intake - weekly * KCAL_PER_KG_BODY_MASS / 7),
-        "intake_kcal": round(intake), "weekly_kg": round(weekly, 2),
-        "days": len(days),
-    }
+    found = []
+    for window in OBSERVED_WINDOWS_DAYS:
+        measure = _observed_over(conn, user_id, date, window)
+        if measure and measure["precise"]:
+            return measure
+        if measure:
+            found.append(measure)
+    return min(found, key=lambda m: m["margin_kcal"]) if found else None
 
 
 def macro_weight_kg(
@@ -1696,7 +1756,10 @@ def recalibration_check(
     )
     if target == 0:
         return {"flagged": False}
-    actual = _weekly_rate_kg(conn, user_id, date)
+    observed = observed_tdee(conn, user_id, date)
+    # The same weigh-ins as the observed expenditure: one rate everywhere.
+    actual = (observed["weekly_kg"] if observed
+              else _weekly_rate_kg(conn, user_id, date))
     if actual is None:
         return {"flagged": False}
     diff = actual - target
@@ -1709,8 +1772,10 @@ def recalibration_check(
     threshold = max(RECAL_ABS_THRESHOLD_KG, abs(target) * RECAL_REL_THRESHOLD)
     if abs(diff) < threshold:
         return {"flagged": False, **base}
-    observed = observed_tdee(conn, user_id, date)
     current = targets.get("calorie_target_kcal")
+    if observed and not observed["precise"]:
+        # Too few weigh-ins to say what to change: noise, not a verdict.
+        return {"flagged": False, "imprecise": True, **base}
     if observed and current:
         needed = observed["tdee_kcal"] + target * KCAL_PER_KG_BODY_MASS / 7
         if target < 0:
@@ -2681,5 +2746,31 @@ if __name__ == "__main__":
         db.set_setting(conn, gym, key, value)
     assert _burn_for_date(conn, gym, "2026-12-01", 90.0) == round(
         (10 * 90 + 6.25 * 180 - 5 * 40 + 5) * 1.3, 6)
+
+    # Weigh-ins too sparse to tell in four weeks: a longer window is
+    # read, and the margin says so when even that is not enough.
+    sparse = db.create_user(conn, "sparse", "pw-123456")
+    s_end = dt.date(2026, 12, 20)
+    for n in range(1, 57):
+        d = (s_end - dt.timedelta(days=n)).isoformat()
+        conn.execute("INSERT INTO nutrition (uuid, user_id, start_utc, end_utc, local_date, "
+                     "meal_type, calories, protein_g) VALUES (?, ?, 'x', 'x', ?, 1, 2100, 120)",
+                     (f"sp-n{n}", sparse, d))
+        if n % 5 == 0:
+            conn.execute("INSERT INTO weight VALUES (?, ?, ?, ?, ?)",
+                         (f"sp-w{n}", sparse, d + "T06:00:00+00:00", d,
+                          88.5 + (0.4 if n % 2 else -0.4)))
+    conn.commit()
+    wide = observed_tdee(conn, sparse, s_end.isoformat())
+    assert wide["window_days"] > 28 and wide["margin_kcal"] > 0, wide
+    conn.execute("DELETE FROM weight WHERE user_id = ? AND uuid NOT IN "
+                 "('sp-w5', 'sp-w15', 'sp-w20')", (sparse,))
+    conn.commit()
+    rough = observed_tdee(conn, sparse, s_end.isoformat())
+    assert not rough["precise"], rough
+    db.set_setting(conn, sparse, "weekly_weight_change_kg", "-0.4")
+    db.set_setting(conn, sparse, "calorie_target_fixed_kcal", "1850")
+    check = recalibration_check(conn, sparse, s_end.isoformat())
+    assert not check["flagged"], check  # noise is not a verdict
 
     print("progress.py: all checks passed")
