@@ -1,9 +1,17 @@
 name: Release
 
+# Every change merged into main is released: the next version (git-cliff), its
+# image ghcr.io/<owner>/smart_coach (:X.Y.Z, :X.Y, :X, :latest) and a GitHub
+# release. A pushed tag vX.Y.Z still releases that exact version.
 on:
   push:
+    branches: [main]
+    paths-ignore: ["docs/**", "README*.md", "LICENSE", ".env.example"]
     tags:
       - "v*"
+
+concurrency:                   # one after the other, so each gets its version
+  group: release-${{ github.ref_type }}
 
 permissions:
   contents: write
@@ -34,11 +42,29 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install git-cliff
+        uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff
+
       - name: Version
         id: v
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="$(git cliff --config cliff.toml --bumped-version 2>/dev/null || true)"
+            if [ -z "$TAG" ] || git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+              # nothing git-cliff counts since the last version: next patch
+              LAST="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)"
+              IFS=. read -r A B P <<< "${LAST#v}"
+              TAG="v$A.$B.$((P + 1))"
+            fi
+          fi
+          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::bad version '$TAG'"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Version $TAG"
 
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -51,9 +77,9 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
+            type=semver,pattern={{version}},value=${{ steps.v.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.v.outputs.tag }}
+            type=semver,pattern={{major}},value=${{ steps.v.outputs.tag }}
             type=raw,value=latest
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -74,9 +100,11 @@ jobs:
         id: cliff
         with:
           config: cliff.toml
-          args: ${{ startsWith(github.ref, 'refs/tags/') && '--latest --strip header' || '--unreleased --strip header' }}
+          args: ${{ github.ref_type == 'tag' && '--latest --strip header' || format('--unreleased --tag {0} --strip header', steps.v.outputs.tag) }}
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           body: ${{ steps.cliff.outputs.content }}
