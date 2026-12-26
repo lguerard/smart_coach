@@ -86,7 +86,7 @@
       </a>
       {% if active_travel is defined and active_travel %}
       <a href="/programme" class="sc-badge hover:brightness-110 transition" style="background: color-mix(in srgb, var(--blue) 14%, transparent); color: var(--blue); border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent);">
-        {{ icon('plane', 12) }} Déplacement : {{ active_travel.label }}{% if active_travel.bodyweight_only %} · poids du corps{% endif %}
+        {{ icon('plane', 12) }} {{ 'Vacances' if active_travel.rest_only else 'Déplacement' }} : {{ active_travel.label }}{% if active_travel.rest_only %} · repos complet{% elif active_travel.bodyweight_only %} · sans matériel{% endif %}
       </a>
       {% endif %}
       {% if active_injuries is defined and active_injuries %}
@@ -436,7 +436,7 @@
   {% set status_var = 'good' if entry.status == 'green' else 'warning' if entry.status == 'yellow' else 'critical' %}
   {% set kind = 'rest' if tier == 'rest' else 'recovery' if tier == 'recovery' else entry.session_type %}
   {% set walk = 'Marche active en pente' if values and values.incline_pct else 'Marche de récupération' %}
-  {% set title = 'Repos' if tier == 'rest' else walk if tier == 'recovery' else session_label_fr.get(entry.session_type, off_title) %}
+  {% set title = 'Repos' if tier == 'rest' else walk if tier == 'recovery' else 'Marche rapide dehors' if values and values.outdoor else session_label_fr.get(entry.session_type, off_title) %}
 
   <section class="hero-card p-6 flex flex-col justify-between" style="--hero-tint: color-mix(in srgb, var(--{{ status_var }}) 15%, transparent);">
     <div>
@@ -542,7 +542,7 @@
     </div>
 
     <div class="mt-5 pt-4 flex flex-wrap items-center gap-2.5" style="border-top: 1px solid var(--border);">
-      {% if tier in ('train', 'recovery') or anyway %}
+      {% if tier == 'recovery' or (tier == 'train' and entry.session_type) or anyway %}
       <a href="/seance" class="btn btn-primary">{{ icon('play', 14) }} Faire la séance guidée</a>
       {% endif %}
       {% if (tier == 'train' and values) or anyway %}
@@ -885,6 +885,10 @@
     </div>
 
     <div class="space-y-3 pt-3" style="border-top: 1px solid var(--border);">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs" style="color: var(--text-secondary);">{{ icon('plane', 13) }} {% if active_travel %}{{ active_travel.label }}, jusqu'au {{ active_travel.end_date[8:10] }}/{{ active_travel.end_date[5:7] }}{% else %}En vacances ?{% endif %}</span>
+        <a href="/programme#deplacement" class="btn btn-sm">{{ 'Modifier' if active_travel else 'Indiquer mes dates' }}</a>
+      </div>
       <form method="post" action="/sick">
         {% if sick_today %}
         <p class="text-xs mb-2" style="color: var(--text-secondary);">{{ icon('thermometer', 13) }} Malade jusqu'au {{ sick_until }}.</p>

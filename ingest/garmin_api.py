@@ -1384,7 +1384,8 @@ def _treadmill_workout(
         workoutSteps=[create_interval_step(duration_s, step_order=1)],
     )
     return FitnessEquipmentWorkout(
-        workoutName=name or f"Smart Coach - Tapis niveau {level}",
+        workoutName=name or ("Smart Coach - Marche rapide dehors" if values.get("outdoor")
+                             else f"Smart Coach - Tapis niveau {level}"),
         estimatedDurationInSecs=int(duration_s),
         description=(
             f"{values['speed_kmh']} km/h, inclinaison "
@@ -1800,6 +1801,8 @@ def push_programme(
             "session_type",
         )
         if not session_type:
+            # A holiday, or a day freed since: its workout goes away.
+            results[date] = sync_planned_workout(conn, user_id, client, date, None)
             continue
         level = training.get_level(conn, user_id, session_type)
         values = training.user_session_values(
@@ -1884,9 +1887,10 @@ def plan_week_ahead(
         day = start + dt.timedelta(days=offset)
         session_type = missed_sessions.day_template(
             conn, user_id, day.isoformat()).get("session_type")
-        if not session_type:
-            continue
         date = day.isoformat()
+        if not session_type:
+            sync_planned_workout(conn, user_id, client, date, None)
+            continue
         if conn.execute(
             "SELECT 1 FROM garmin_planned_workouts WHERE user_id = ? AND "
             "local_date = ?", (user_id, date),

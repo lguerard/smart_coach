@@ -134,7 +134,12 @@ def since_last_session(
         "COALESCE(tier, 'train') = 'train' ORDER BY local_date DESC, id DESC "
         "LIMIT 1", (user_id, session_type, date),
     ).fetchone()
-    if row is None:
+    import life_modes
+
+    # Away without equipment on one side only: two different sessions,
+    # not one that became harder or easier.
+    if row is None or (life_modes.without_equipment(conn, user_id, date)
+                       != life_modes.without_equipment(conn, user_id, row["local_date"])):
         return None
     if row["values_json"]:
         before = json.loads(row["values_json"])

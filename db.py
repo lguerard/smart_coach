@@ -944,6 +944,9 @@ CREATE TABLE IF NOT EXISTS travel_periods (
     label TEXT NOT NULL DEFAULT '',
     start_date TEXT NOT NULL,
     end_date TEXT NOT NULL,
+    -- A holiday with no session at all, instead of sessions without
+    -- equipment.
+    rest_only INTEGER NOT NULL DEFAULT 0,
     bodyweight_only INTEGER NOT NULL DEFAULT 1,
     mute_nudges INTEGER NOT NULL DEFAULT 1,
     freeze_streak INTEGER NOT NULL DEFAULT 1,
@@ -1400,6 +1403,11 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute(
             "INSERT OR REPLACE INTO settings (user_id, key, value) VALUES "
             "(?, 'cap_40_migrated', '1')", (user_id,))
+    if "rest_only" not in {
+        row["name"] for row in conn.execute("PRAGMA table_info(travel_periods)")
+    }:
+        conn.execute("ALTER TABLE travel_periods ADD COLUMN rest_only INTEGER "
+                     "NOT NULL DEFAULT 0")
     meal_cols = {
         row["name"] for row in conn.execute("PRAGMA table_info(meal_estimates)")
     }

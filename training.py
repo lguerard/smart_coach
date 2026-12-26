@@ -1292,6 +1292,24 @@ def _last_was_short(
     return bool(row and row["day"] and habits.is_short(conn, user_id, row["day"]))
 
 
+def _away_now_or_last(
+    conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
+) -> bool:
+    """Whether this session, or the last one of its type, is done away
+    without the usual equipment (life_modes): another exercise, which
+    says nothing about the level at home."""
+    import life_modes
+
+    if life_modes.without_equipment(conn, user_id, date):
+        return True
+    row = conn.execute(
+        "SELECT MAX(local_date) AS day FROM coach_log WHERE user_id = ? AND "
+        "session_type = ? AND local_date < ? AND COALESCE(tier, 'train') = "
+        "'train'", (user_id, session_type, date)).fetchone()
+    return bool(row and row["day"]
+                and life_modes.without_equipment(conn, user_id, row["day"]))
+
+
 def steady_progress(
     conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
     level: int,
@@ -1313,7 +1331,8 @@ def steady_progress(
     import done_sessions
     import habits
 
-    if _last_was_short(conn, user_id, session_type, date):
+    if (_last_was_short(conn, user_id, session_type, date)
+            or _away_now_or_last(conn, user_id, session_type, date)):
         return None
     last = recent_feedback(conn, user_id, session_type, limit=1)
     if last and last[0] == "easy":
@@ -1413,7 +1432,9 @@ def progress_hint(
 ) -> Optional[str]:
     """What would make this type's level go up next, in French -- for
     the message, so a held level comes with a way forward."""
-    if level >= LEVEL_MAX:
+    import life_modes
+
+    if level >= LEVEL_MAX or life_modes.without_equipment(conn, user_id, date):
         return None
     if steady_progress(conn, user_id, session_type, date, level):
         return "la prochaine seance de ce type montera d'un cran"
@@ -1639,7 +1660,12 @@ def treadmill_values(
     date: Optional[str] = None,
     equipment: Optional[dict] = None,
 ) -> dict:
-    """Level -> treadmill workout values (see the ladder above)."""
+    """Level -> treadmill workout values (see the ladder above). Away
+    without one (``no_treadmill``): a brisk walk outside, ``outdoor``,
+    longer since it is flat."""
+    if (equipment or {}).get("no_treadmill"):
+        return {"speed_kmh": round(min(6.0, 5.2 + 0.1 * level), 1), "incline_pct": 0,
+                "duration_min": min(30 + level, cap_min), "outdoor": True}
     top = (equipment or {}).get("treadmill_max_incline_pct", 15)
     base = min(TREADMILL_BASE_INCLINE, max(0, top))
     first = min(level, TREADMILL_SPEED_STEP_LEVELS)
@@ -1904,7 +1930,11 @@ def format_description_fr(
     label = SESSION_LABEL_FR[session_type]
     status_label = STATUS_LABEL_FR[status]
 
-    if session_type == "treadmill":
+    if session_type == "treadmill" and values.get("outdoor"):
+        label = "Marche rapide dehors"
+        body = (f"{values['duration_min']} min d'un bon pas, environ "
+                f"{values['speed_kmh']} km/h, sans tapis")
+    elif session_type == "treadmill":
         body = (
             f"{values['speed_kmh']} km/h, marche, inclinaison "
             f"{values['incline_pct']}%, {values['duration_min']} min "
@@ -1983,6 +2013,10 @@ def _render_session(
         return {}, describe_tier_fr(TIER_REST, title, reasons)
     if tier == TIER_RECOVERY:
         values = recovery_values(recovery_kind, session_cap_min(conn, user_id))
+        import life_modes
+
+        if date and life_modes.without_equipment(conn, user_id, date):
+            values["incline_pct"] = 0  # no treadmill to tilt
         return values, describe_tier_fr(TIER_RECOVERY, title, reasons, values)
     if session_type is None:
         return {}, None
@@ -2035,6 +2069,8 @@ def progression_gate(
         return "la derniere seance de ce type etait trop dure"
     if _last_was_short(conn, user_id, session_type, date):
         return "la derniere seance de ce type etait en version courte"
+    if _away_now_or_last(conn, user_id, session_type, date):
+        return "en deplacement, ou juste au retour, le niveau ne monte pas"
     since = (
         dt.date.fromisoformat(date)
         - dt.timedelta(days=LAST_SESSION_LOOKBACK_DAYS)
@@ -2410,7 +2446,13 @@ def session_payload(plan: dict, template: dict, language: str = "fr") -> dict:
     if tier == TIER_TRAIN and plan["session_type"] is None:
         return {
             "type": "off_system", "tier": tier,
+            **({"holiday": template["holiday"]} if template.get("holiday") else {}),
             "note": (
+                f"{template['title']}, jusqu'au {template['holiday_until'][8:10]}/"
+                f"{template['holiday_until'][5:7]} : aucune séance prévue, profite"
+                if template.get("holiday") and language == "fr" else
+                f"Holiday ({template['holiday']}): no session planned, rest"
+                if template.get("holiday") else
                 f"{template['title']}, hors systeme de niveaux"
                 if language == "fr"
                 else f"{template['title']}, outside the level system"

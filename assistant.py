@@ -1062,7 +1062,8 @@ def tool_aujourdhui(conn, ctx, args) -> dict:
     travel = life_modes.active_travel(conn, uid, today)
     if travel:
         out["deplacement"] = {"label": travel["label"], "jusqu_au": travel["end_date"],
-                              "poids_du_corps": bool(travel.get("bodyweight_only"))}
+                              "poids_du_corps": bool(travel.get("bodyweight_only")),
+                              "vacances_sans_seance": bool(travel.get("rest_only"))}
     tags = life_modes.tags_for_date(conn, uid, today)
     if tags:
         out["tags_du_jour"] = tags

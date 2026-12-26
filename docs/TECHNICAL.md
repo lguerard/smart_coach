@@ -970,6 +970,17 @@ Ollama on the host itself instead: `http://host.docker.internal:11434`
 with `extra_hosts: ["host.docker.internal:host-gateway"]` in the same
 override.
 
+### Holidays and trips
+
+Programme, "Vacances & déplacements" (`life_modes.add_travel`). *Repos
+complet* (`rest_only`): `missed_sessions.day_template` gives no session on
+those days, so nothing is planned, asked in the evening or counted as
+missed; the week's calendar event says it is a holiday and the coming
+workouts leave the watch. *Rester actif*: sessions without equipment, a
+walk outside for the treadmill (`outdoor`), and no level goes up there nor
+on the first session back. Adding or removing a period redoes today and
+the watch in the background.
+
 ### The morning message on Ollama
 
 Settings, "Qui écrit le message du matin": **Automatique** (the default)

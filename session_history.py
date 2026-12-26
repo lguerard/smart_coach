@@ -23,7 +23,7 @@ HISTORY_DAYS = 180
 # (the oldest one when the history is shorter).
 COMPARE_DAYS = 28
 RATING_LABEL_FR = {"easy": "trop facile", "right": "bien", "hard": "trop dur"}
-_TREADMILL_KEYS = ("speed_kmh", "incline_pct", "duration_min")
+_TREADMILL_KEYS = ("speed_kmh", "incline_pct", "duration_min", "outdoor")
 
 
 def snapshot(values: dict) -> dict:
@@ -308,7 +308,7 @@ if __name__ == "__main__":
     assert diff["then_date"] == "2026-09-18" and not diff["moves"][0]["new"], diff
     assert "Répétitions au total" not in diff["fields"], diff  # 0 -> 0
     walk = history(conn, uid, "treadmill", today)
-    assert set(walk[0]["snapshot"]) == set(_TREADMILL_KEYS) and walk[0]["totals"] == {}
+    assert set(walk[0]["snapshot"]) == set(_TREADMILL_KEYS) - {"outdoor"} and walk[0]["totals"] == {}
     assert types_with_history(conn, uid, today)[0] == "upper_body"
     assert history(conn, other, "upper_body", today) == []
     # Totals: per-leg counts both legs, the finisher once.

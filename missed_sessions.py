@@ -43,9 +43,19 @@ def postponed_to(conn: sqlite3.Connection, user_id: int, date: str):
 
 def day_template(conn: sqlite3.Connection, user_id: int, date: str) -> dict:
     """That day's plan entry, with a session moved onto it in place of
-    the rest day it was."""
+    the rest day it was; no session at all over a holiday
+    (``life_modes.holiday``), the entry then carrying ``holiday`` (its
+    name) and ``cancelled`` (the week's own entry)."""
+    import life_modes
+
     template = training.schedule_for_user(conn, user_id)[
         dt.date.fromisoformat(date).weekday()]
+    trip = life_modes.holiday(conn, user_id, date)
+    if trip:
+        return {**template, "session_type": None,
+                "title": f"Vacances ({trip['label']})", "holiday": trip["label"],
+                "holiday_until": trip["end_date"],
+                "cancelled": template}
     moved = postponed_to(conn, user_id, date)
     if not moved:
         return template
@@ -72,8 +82,11 @@ def can_postpone(conn: sqlite3.Connection, user_id: int, date: str) -> bool:
     """Whether the day's session may move to the next day: a rest day in
     the plan with nothing moved onto it yet, and the session not itself
     a moved one."""
+    import life_modes
+
     tomorrow = _plus(date, 1)
-    return (_planned(conn, user_id, date) is not None
+    return (life_modes.holiday(conn, user_id, tomorrow) is None
+            and _planned(conn, user_id, date) is not None
             and not training.schedule_for_user(conn, user_id)[
                 dt.date.fromisoformat(tomorrow).weekday()].get("session_type")
             and postponed_to(conn, user_id, tomorrow) is None

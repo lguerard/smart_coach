@@ -516,6 +516,9 @@ def compute(
     elif cog_swap:
         mission_title = "Zone 2 Décompression · Cardio Doux"
         mission_sub = f"{sig['meeting_hours']}h de réunions · Swap cardio léger 35 min"
+    elif travel and travel.get("rest_only"):
+        mission_title = f"Vacances ({travel['label']}) · Repos"
+        mission_sub = "Aucune séance prévue · série protégée"
     elif travel and travel.get("bodyweight_only"):
         mission_title = f"Voyage ({travel['label']}) · Poids du corps"
         mission_sub = "Équipement absent · circuit complet sans matériel"

@@ -154,6 +154,7 @@ def build_payload(
         **({"active_travel": {
             "label": travel["label"], "jusqu_au": travel["end_date"],
             "poids_du_corps": bool(travel.get("bodyweight_only")),
+            "repos_complet": bool(travel.get("rest_only")),
         }} if travel else {}),
         **({"day_tags_today": tags} if tags else {}),
         **({"coach_memories": [m["note"] for m in memories]} if memories else {}),

@@ -221,12 +221,15 @@ def evening_checkin(
     # Tonight's workout reaches the database only through Garmin: fetched
     # now, so a session done at 20:00 is not taken for a missed one.
     _refresh_garmin_today(conn, user)
-    if not missed_prompt(conn, user, today):
+    import life_modes
+
+    # Away with the reminders off: no question about the session either.
+    travel = life_modes.active_travel(conn, user_id, today)
+    muted = bool(travel and travel.get("mute_nudges"))
+    if not muted and not missed_prompt(conn, user, today):
         rating_prompt(conn, user, today)
 
-    import life_modes
-    travel = life_modes.active_travel(conn, user_id, today)
-    if not (travel and travel.get("mute_nudges")):
+    if not muted:
         lines = []
         avg_sleep = _recent_avg_sleep_hours(conn, user_id, today)
         if (

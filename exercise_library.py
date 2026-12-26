@@ -732,7 +732,8 @@ def equipment_for(conn, user_id: int, date: Optional[str] = None) -> dict:
     and the kettlebell circuit they keep to, if only one.
 
     When ``date`` falls inside an active travel period marked
-    ``bodyweight_only``, kettlebell equipment is omitted for that day.
+    ``bodyweight_only``, kettlebell equipment is omitted for that day
+    and ``no_treadmill`` is set.
 
     Returns:
         dict: ``kettlebell_kg`` (float) when a kettlebell weight is set;
@@ -756,7 +757,8 @@ def equipment_for(conn, user_id: int, date: Optional[str] = None) -> dict:
     if date:
         travel = life_modes.active_travel(conn, user_id, date)
         if travel and travel.get("bodyweight_only"):
-            return out
+            # No treadmill either: a walk outside (training.treadmill_values).
+            return {**out, "no_treadmill": True}
     only = (db.get_setting(conn, user_id, "kettlebell_circuits")
             or db.DEFAULT_SETTINGS["kettlebell_circuits"])
     if only in ("A", "B"):

@@ -1608,3 +1608,6 @@ input[type="range"]#compare-range { accent-color: var(--accent); }
     break-inside: avoid;
   }
 }
+
+/* Holiday form: the options only matter when the sessions go on. */
+form:has(input[name="mode"][value="rest"]:checked) .travel-options { display: none; }

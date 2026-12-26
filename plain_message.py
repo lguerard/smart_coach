@@ -84,6 +84,10 @@ def _session_line(session: dict, fr: bool) -> str:
             f"Today, an easy walk: {values.get('speed_kmh')} km/h, flat, "
             f"{values.get('duration_min')} min.{instead}"
         )
+    if kind == "treadmill" and values.get("outdoor"):
+        return (f"Aujourd'hui, marche rapide dehors : {values.get('duration_min')} min "
+                "d'un bon pas." if fr else
+                f"Today, a brisk walk outside: {values.get('duration_min')} min.")
     if kind == "treadmill":
         return (
             f"Ce soir, tapis : {values.get('speed_kmh')} km/h, "
@@ -335,6 +339,8 @@ def _session_card(session: dict, fr: bool) -> list[str]:
         return [f"{icon} {line}"] if line else []
     labels = SESSION_FR if fr else SESSION_EN
     label = labels.get(kind, kind)
+    if kind == "treadmill" and values.get("outdoor"):
+        return [f"🚶 {_session_line(session, fr)}"]
     if kind == "treadmill":
         head = (f"🏃 Ce soir : {label}, {values.get('speed_kmh')} km/h, "
                 f"{values.get('incline_pct')} % de pente, "
@@ -344,7 +350,8 @@ def _session_card(session: dict, fr: bool) -> list[str]:
                 f"{values.get('duration_min')} min.")
         return [head]
     if not session.get("moves"):
-        return [f"🏋️ {session['note']}."] if session.get("note") else []
+        icon = "🏖️" if session.get("holiday") else "🏋️"
+        return [f"{icon} {session['note']}."] if session.get("note") else []
     _, kg = _bell_kg(list(session.get("moves") or []))
     kg = kg or session.get("bell_kg")
     if kg:
@@ -500,7 +507,7 @@ def _about_you_line(brief: dict) -> str:
     if you.get("joints"):
         parts.append("À ménager : " + ", ".join(you["joints"]) + ".")
     trip = you.get("travel")
-    if trip:
+    if trip and not trip.get("rest_only"):  # a holiday is said as the day's session
         parts.append(f"En déplacement ({trip['label']}){day(trip.get('until'))}"
                      + (" : séance sans matériel." if trip.get("bodyweight_only") else "."))
     if you.get("habit"):
@@ -553,7 +560,10 @@ def card(brief: dict) -> str:
         blocks.append(you)
 
     # What changes, and why.
-    changes = _changes_block(brief, fr) or _level_line(session, body, fr)
+    # Away, "the same session as last time" would be another one.
+    away = (brief.get("about_you") or {}).get("travel")
+    changes = _changes_block(brief, fr) or (
+        "" if away else _level_line(session, body, fr))
     if changes:
         blocks.append(changes)
 

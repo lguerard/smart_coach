@@ -152,17 +152,27 @@ def add_travel(
     bodyweight_only: bool = True,
     mute_nudges: bool = True,
     freeze_streak: bool = True,
+    rest_only: bool = False,
 ) -> int:
+    """A trip or a holiday, both days included.
+
+    ``rest_only``: no session at all over the period -- nothing planned,
+    nothing asked in the evening, the streak kept. Otherwise the sessions
+    go on, without equipment when ``bodyweight_only`` (the treadmill
+    becomes a walk outside).
+    """
+    if rest_only:
+        bodyweight_only = mute_nudges = freeze_streak = True
     start = dt.date.fromisoformat(str(start_date).strip()).isoformat()
     end = dt.date.fromisoformat(str(end_date).strip()).isoformat()
     if end < start:
         raise ValueError("La date de fin doit être postérieure au début.")
     cur = conn.execute(
         "INSERT INTO travel_periods (user_id, label, start_date, end_date, "
-        "bodyweight_only, mute_nudges, freeze_streak, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "rest_only, bodyweight_only, mute_nudges, freeze_streak, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (user_id, (label or "Déplacement").strip()[:120], start, end,
-         int(bool(bodyweight_only)), int(bool(mute_nudges)),
+         int(bool(rest_only)), int(bool(bodyweight_only)), int(bool(mute_nudges)),
          int(bool(freeze_streak)), _now_iso()),
     )
     conn.commit()
@@ -178,6 +188,19 @@ def active_travel(
         (user_id, date, date),
     ).fetchone()
     return dict(row) if row else None
+
+
+def holiday(conn: sqlite3.Connection, user_id: int, date: str) -> Optional[dict]:
+    """The holiday without sessions covering ``date``, or None."""
+    trip = active_travel(conn, user_id, date)
+    return trip if trip and trip["rest_only"] else None
+
+
+def without_equipment(conn: sqlite3.Connection, user_id: int, date: str) -> bool:
+    """Whether that day's session was the one without equipment: it says
+    little about being ready for more at home."""
+    trip = active_travel(conn, user_id, date)
+    return bool(trip and trip["bodyweight_only"])
 
 
 def list_travel(

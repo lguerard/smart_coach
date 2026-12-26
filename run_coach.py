@@ -154,6 +154,18 @@ def run_for_user(conn, user: dict, note: str | None = None) -> None:
                 calendar_note = f"(Calendrier non mis a jour: {error})"
 
 
+    elif template.get("holiday") and template["cancelled"].get("session_type"):
+        # The week's own event of the day says it is a holiday.
+        calendar_name = db.get_setting(conn, user_id, "calendar_name")
+        if calendar_name:
+            try:
+                gcal.push_description(
+                    username, calendar_name, dt.date.fromisoformat(today),
+                    template["cancelled"], "Vacances : pas de seance aujourd'hui.",
+                    title=f"{template['title']} - {template['cancelled']['title']} annulé")
+            except Exception as error:
+                calendar_note = f"(Calendrier non mis a jour: {error})"
+
     # The watch carries the whole week. Today's workout is only replaced
     # when this morning's decision differs from what is already on it
     # (rest, a recovery walk, a level change); the coming days are each

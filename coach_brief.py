@@ -262,7 +262,7 @@ def session_brief(payload: dict) -> dict:
     """
     session = payload.get("today_session") or {}
     brief = {"type": session.get("type")}
-    for key in ("values", "level", "note"):
+    for key in ("values", "level", "note", "holiday"):
         if session.get(key) not in (None, {}, ""):
             brief[key] = session[key]
     values = dict(brief.get("values") or {})
@@ -508,6 +508,8 @@ def review_brief(payload: dict) -> dict:
         # Close (70-99 %) is neither: 7,300 of 10,000 read as "done".
         elif steps.get("verdict") == "reached":
             wins.append("pas")
+    if (payload.get("active_travel") or {}).get("repos_complet"):
+        misses = []  # on holiday, few steps or a big meal are no miss
     review["wins"], review["misses"] = wins, misses
     review["verdict"] = ("good" if wins and not misses
                          else "off" if misses and not wins
@@ -568,7 +570,8 @@ def about_you(payload: dict) -> dict:
             for z in payload.get("active_injuries") or []],
         "joints": short(payload.get("joint_alerts")),
         "travel": {"label": trip.get("label"), "until": trip.get("jusqu_au"),
-                   "bodyweight_only": bool(trip.get("poids_du_corps"))} if trip else None,
+                   "bodyweight_only": bool(trip.get("poids_du_corps")),
+                   **({"rest_only": True} if trip.get("repos_complet") else {})} if trip else None,
         "notes": short(payload.get("coach_memories")),
         "rules": short(payload.get("playbook_rules")),
         "test": payload.get("active_experiment"),
@@ -974,6 +977,11 @@ if __name__ == "__main__":
         coach_memories=["n'aime pas courir", "", "x" * 900],
         playbook_rules=["pas de cafe apres 14 h"],
         active_travel={"label": "Lyon", "jusqu_au": "2026-10-08", "poids_du_corps": True}))
+    # On holiday nothing is held against the person.
+    away = review_brief({"active_travel": {"label": "Noël", "repos_complet": True},
+                         "movement_yesterday": {"steps": {
+                             "value": 900, "goal": 8000, "verdict": "low"}}})
+    assert away["misses"] == [] and away["verdict"] == "none", away
     you = told["about_you"]
     assert you["sore_zones"] == [{"zone": "genou", "until": "2026-10-20"}], you
     assert you["notes"][0] == "n'aime pas courir" and len(you["notes"]) == 2, you

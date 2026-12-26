@@ -1174,6 +1174,8 @@ def session_steps(values: dict, title: str, equipment: Optional[dict] = None) ->
         return []
     if "speed_kmh" in values or not values.get("variants"):
         minutes = values.get("duration_min") or 30
+        if values.get("outdoor"):
+            title = "Marche rapide dehors"
         detail = ", ".join(x for x in (
             f"{values['speed_kmh']:g} km/h".replace(".", ",") if values.get("speed_kmh") else "",
             f"inclinaison {values['incline_pct']} %" if values.get("incline_pct") else "") if x)
@@ -3540,7 +3542,9 @@ async def injury_delete(injury_id: int, request: Request):
 
 
 @app.post("/travel/add")
-async def travel_add(request: Request):
+async def travel_add(request: Request, background: BackgroundTasks):
+    """A holiday (``mode=rest``, no session) or a trip where the sessions
+    go on without equipment; the watch, the calendar and today follow."""
     conn = get_conn()
     user_id = current_user_id(request)
     form = await request.form()
@@ -3553,16 +3557,54 @@ async def travel_add(request: Request):
             bodyweight_only=("bodyweight_only" in form),
             mute_nudges=("mute_nudges" in form),
             freeze_streak=("freeze_streak" in form),
+            rest_only=form.get("mode") == "rest",
         )
-        return RedirectResponse("/programme?saved=1", status_code=303)
+        background.add_task(_follow_travel, user_id)
+        return RedirectResponse("/programme?" + urlencode({"pushed": _TRAVEL_NOTE}) + "#deplacement",
+                                status_code=303)
     except (ValueError, TypeError) as error:
         return RedirectResponse("/programme?" + urlencode({"error": str(error)}), status_code=303)
 
 
 @app.post("/travel/{period_id}/delete")
-def travel_delete(period_id: int, request: Request):
-    life_modes.delete_travel(get_conn(), current_user_id(request), period_id)
-    return RedirectResponse("/programme?saved=1", status_code=303)
+def travel_delete(period_id: int, request: Request, background: BackgroundTasks):
+    user_id = current_user_id(request)
+    life_modes.delete_travel(get_conn(), user_id, period_id)
+    background.add_task(_follow_travel, user_id)
+    return RedirectResponse("/programme?" + urlencode({"pushed": _TRAVEL_NOTE}) + "#deplacement",
+                            status_code=303)
+
+
+_TRAVEL_NOTE = ("Enregistré. La montre et la séance d'aujourd'hui suivent dans une "
+                "minute ou deux.")
+
+
+def _follow_travel(user_id: int) -> None:
+    """After a trip is added or removed, on its own connection: today
+    decided again when its session changed, else sent as it now is, then
+    the coming days on the watch. Each step fails on its own."""
+    import run_coach
+
+    conn = db.connect()
+    try:
+        user = db.get_user(conn, user_id)
+        if user is None:
+            return
+        try:
+            if run_coach.replan_today(conn, dict(user)) is None:
+                day_actions.push_today(conn, user_id, user["username"],
+                                       today_str(conn, user_id))
+        except Exception as error:  # noqa: BLE001
+            print(f"travel: today not updated for user {user_id}: {error}")
+        if garmin_api.has_tokens(user["username"]):
+            try:
+                garmin_api.push_programme(
+                    conn, user_id, garmin_api.get_client(user["username"]),
+                    today_str(conn, user_id))
+            except Exception as error:  # noqa: BLE001
+                print(f"travel: watch not updated for user {user_id}: {error}")
+    finally:
+        conn.close()
 
 
 _PUSH_DONE = ("created", "updated", "removed")

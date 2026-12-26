@@ -260,11 +260,11 @@
 
   <section class="card p-5 space-y-3" id="deplacement">
     <div class="flex items-center justify-between gap-2">
-      <h2 class="card-title">{{ icon('plane', 16) }} Mode Déplacement / Vacances</h2>
+      <h2 class="card-title">{{ icon('plane', 16) }} Vacances &amp; déplacements</h2>
       {% if active_travel %}<span class="badge" style="--badge: var(--accent);">Actif · {{ active_travel.label }}</span>{% endif %}
     </div>
     <p class="text-xs" style="color: var(--muted);">
-      Passe les séances en poids du corps, met les relances en pause et protège ta série sans pénalité.
+      Indique tes dates : la montre, l'agenda, le message du matin et ta série s'adaptent.
     </p>
     {% if travel_periods %}
     <ul class="space-y-1.5 text-xs">
@@ -272,6 +272,7 @@
       <li class="sc-tile p-2.5 flex items-center justify-between gap-2">
         <div>
           <strong>{{ tr.label }}</strong>
+          <span style="color: var(--muted);">· {{ 'repos complet' if tr.rest_only else 'séances sans matériel' if tr.bodyweight_only else 'séances normales' }}</span>
           <span class="num" style="color: var(--muted);">· {{ tr.start_date[8:10] }}/{{ tr.start_date[5:7] }} → {{ tr.end_date[8:10] }}/{{ tr.end_date[5:7] }}</span>
         </div>
         <form method="post" action="/travel/{{ tr.id }}/delete">
@@ -289,11 +290,23 @@
         <input type="date" name="end_date" value="{{ today }}" required class="rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
       </label>
       <label class="grid gap-1 sm:col-span-2">Lieu / libellé
-        <input name="label" placeholder="Ex. Déplacement pro Lyon" maxlength="100" class="rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
+        <input name="label" placeholder="Ex. Noël en famille" maxlength="100" class="rounded-xl border px-2.5 py-1.5 text-xs" style="border-color: var(--border);">
       </label>
-      <div class="sm:col-span-2 flex flex-wrap gap-3 text-xs">
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="bodyweight_only" value="1" checked> Poids du corps seul</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="mute_nudges" value="1" checked> Couper rappels 16h/soir</label>
+      <div class="sm:col-span-2 grid sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Pendant cette période">
+        <label class="option sc-tile p-3 cursor-pointer">
+          <input type="radio" name="mode" value="rest" class="sr-only" checked>
+          <strong class="block text-sm">Repos complet</strong>
+          <span style="color: var(--muted);">Aucune séance, aucune question le soir, série protégée.</span>
+        </label>
+        <label class="option sc-tile p-3 cursor-pointer">
+          <input type="radio" name="mode" value="active" class="sr-only">
+          <strong class="block text-sm">Rester actif</strong>
+          <span style="color: var(--muted);">Séances sans matériel, une marche dehors à la place du tapis.</span>
+        </label>
+      </div>
+      <div class="sm:col-span-2 flex flex-wrap gap-3 text-xs travel-options">
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="bodyweight_only" value="1" checked> Sans matériel</label>
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="mute_nudges" value="1" checked> Couper les rappels et la question du soir</label>
         <label class="flex items-center gap-1.5"><input type="checkbox" name="freeze_streak" value="1" checked> Geler la série</label>
       </div>
       <button class="btn btn-sm sm:col-span-2 justify-center">Planifier cette période</button>
