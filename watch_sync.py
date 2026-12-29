@@ -84,9 +84,16 @@ def sent_shape(values: dict, workout: dict) -> dict:
     """``shape_of`` the workout just built, each step tagged with the
     values key (slot) it came from, in the order they were built."""
     shape = shape_of(workout)
-    slots = [k for k in values if k not in _NON_STEP]
-    for move, slot in zip(shape["moves"], slots):
+    variants = values.get("variants") or {}
+    slots = []
+    for slot in (k for k in values if k not in _NON_STEP):
+        # A timed move done one side after the other is two steps.
+        sides = 2 if (variants.get(slot) or {}).get("sides") and slot.endswith("_sec") else 1
+        slots += [(slot, sides)] * sides
+    for move, (slot, sides) in zip(shape["moves"], slots):
         move["slot"] = slot
+        if sides > 1:
+            move["sides"] = sides
     for move, item in zip(shape["after"], values.get("finisher") or []):
         move["slot"] = item["slot"]
     return shape
@@ -166,9 +173,16 @@ def apply_changes(
     """Take ``diff`` changes into the programme; French lines on what
     was done, one per change that could be applied."""
     unit_fr = {"sec": " s", "reps": ""}
-    done = []
+    done, both = [], set()
     for change in changes:
         kind, slot = change["kind"], change.get("slot", "")
+        if change.get("sides"):
+            # One edit per side: the first one speaks for the move.
+            if slot in both:
+                continue
+            both.add(slot)
+            if kind == "amount":
+                change = {**change, "value": change["value"] * change["sides"]}
         own = _own_id(slot)
         try:
             if kind == "rounds":
@@ -199,8 +213,10 @@ def apply_changes(
                 custom_moves.set_override(
                     conn, user_id, session_type, circuit, slot, change["value"],
                 )
-                done.append(f"« {change['name']} » fixé à {change['value']}"
-                            f"{unit_fr.get(change['unit'], '')}")
+                done.append(f"« {change['name']} » fixé à "
+                            f"{change['value'] // change.get('sides', 1)}"
+                            f"{unit_fr.get(change['unit'], '')}"
+                            f"{' par côté' if change.get('sides') else ''}")
         except ValueError:
             continue  # out of range or unknown: left as the coach had it
     return done
@@ -349,6 +365,21 @@ if __name__ == "__main__":
     assert diff(json.loads(conn.execute(
         "SELECT shape FROM garmin_planned_workouts").fetchone()[0]),
         shape_of(bare)) == []
+
+    # A move done one side after the other is two steps: changed on one
+    # or on both, it is one edit, of both sides together.
+    if circuit == "A":
+        sent = sent_shape(values, watch.store[stored_id])
+        for sides in (1, 2):
+            remote = copy.deepcopy(sent)
+            for move in [m for m in remote["moves"]
+                         if m["slot"] == "kb_row_sec"][:sides]:
+                move["value"] = 35
+            probe = db.create_user(conn, f"probe{sides}", "pw-123456")
+            assert len(apply_changes(conn, probe, "kettlebell", "A",
+                                     diff(sent, remote))) == 1
+            assert custom_moves.overrides_for(
+                conn, probe, "kettlebell", "A") == {"kb_row_sec": 70}
 
     # In Garmin Connect: 6 tours instead of 5, the first move dropped,
     # the curl set to 40 s, a triceps stretch added after the tours.

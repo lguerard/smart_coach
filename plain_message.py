@@ -276,6 +276,14 @@ def _level_line(session: dict, body: dict, fr: bool) -> str:
         return "Same session as last time."
     if "semaine allegee" in reason:
         return "Semaine plus légère : c'est voulu, pour bien récupérer."
+    if "seance allegee" in reason:
+        return ("Séance allégée ce soir"
+                + (f" : {_and(names)} pas au top." if names else ".")
+                + " Ton niveau ne bouge pas.")
+    if reason.startswith("reprise"):
+        return "On reprend un cran plus bas : ça fait un moment pour cette séance."
+    if moved and "trop dures" in reason:
+        return "Un cran de moins ce soir : tu as trouvé les deux dernières trop dures."
     if moved and int(moved.group(2)) > int(moved.group(1)):
         why = ("ta dernière séance était trop facile" if "trop facile" in reason
                else "tu as réussi les dernières à ce niveau"
@@ -289,6 +297,11 @@ def _level_line(session: dict, body: dict, fr: bool) -> str:
         return "Tu es au plus haut niveau de cette séance."
     if "minimum" in reason:
         return "La version la plus douce de la séance ce soir."
+    if "encore " in reason and "avant de monter" in reason:
+        left = 2 if "encore 2" in reason else 1
+        return ("Même séance que la dernière fois : encore "
+                + ("deux réussies" if left == 2 else "une réussie")
+                + " et elle monte.")
     if "trop dure" in reason:
         return "Même séance que la dernière fois : tu l'as trouvée dure."
     return ("Même séance que la dernière fois"
@@ -474,7 +487,11 @@ def _changes_block(brief: dict, fr: bool) -> str:
                      ("duration_min", "{a} → {b} min")):
         if changes.get(key):
             parts.append(fmt.format(a=changes[key]["from"], b=changes[key]["to"]))
-    parts += [f"{h['from']} → {h['to']}" for h in changes.get("harder") or []]
+    harder = [f"{h['from']} → {h['to']}" for h in changes.get("harder") or []]
+    if len(harder) > 3:
+        # A new band of the kettlebell circuit: most moves at once.
+        harder = [f"{len(harder)} mouvements en version plus dure, dont {harder[0]}"]
+    parts += harder
     if changes.get("added"):
         parts.append("en plus : " + ", ".join(changes["added"]))
     if changes.get("removed"):
@@ -577,6 +594,8 @@ def card(brief: dict) -> str:
         session_lines.append(
             "La prochaine séance de ce type montera d'un cran."
             if hint.startswith("la prochaine") else
+            "Réussis-la ce soir et la prochaine de ce type monte d'un cran."
+            if "reussie" in hint else
             "Pour monter : note-la « trop facile » ce soir"
             + (f", sinon elle monte après {steady.group(1)} séances à ce niveau."
                if steady else "."))
@@ -790,6 +809,20 @@ if __name__ == "__main__":
     lighter = card({**bare, "session": {**morning["session"],
         "level_reason": "jour rouge (vfc, sommeil) : niveau 5 -> 4"}})
     assert "Séance allégée ce soir : variabilité cardiaque et nuit pas au top." in lighter
+    for reason, said in (
+        ("jour rouge (vfc) : seance allegee, niveau garde a 5",
+         "Séance allégée ce soir : variabilité cardiaque pas au top. Ton niveau "
+         "ne bouge pas."),
+        ("encore 1 seance reussie a ce niveau avant de monter : niveau maintenu a 3",
+         "Même séance que la dernière fois : encore une réussie et elle monte."),
+        ("tes 2 dernieres seances de ce type etaient trop dures : niveau 4 -> 3",
+         "Un cran de moins ce soir : tu as trouvé les deux dernières trop dures."),
+        ("reprise : pas de seance de ce type depuis plus de 2 semaines : niveau 4 -> 3",
+         "On reprend un cran plus bas : ça fait un moment pour cette séance."),
+        ("semaine allegee en cours : niveau garde a 4",
+         "Semaine plus légère : c'est voulu, pour bien récupérer."),
+    ):
+        assert _level_line({"level_reason": reason}, {}, True) == said, reason
     walk = card({"language": "fr", "angle": "recovery", "body": {},
                  "session": {"type": "recovery", "replaces": "Kettlebell",
                              "values": {"speed_kmh": 5, "incline_pct": 5,

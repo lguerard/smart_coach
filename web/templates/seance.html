@@ -78,7 +78,7 @@
     <h2 class="g-name" id="g-name"></h2>
     {{ dial_svg(100, '', '', '--accent', 180, arc_id='g-arc', value_id='g-big', unit_id='g-unit') }}
 
-    <div id="g-rest-ctrls" class="flex items-center justify-center gap-2 mt-3" hidden>
+    <div id="g-rest-ctrls" class="flex items-center justify-center gap-2 mt-3" style="display: none;">
       <button type="button" class="btn btn-sm num" id="g-rest-minus">−15s</button>
       <button type="button" class="btn btn-sm num" id="g-rest-plus">+15s</button>
     </div>
@@ -178,7 +178,7 @@
       arc.setAttribute('stroke-dashoffset', (circ * (1 - clamped / 100)).toFixed(1));
     };
     const moves = steps.filter((s) => s.kind === 'move').length;
-    let i = 0, left = 0, stepTotal = 0, endsAt = 0, paused = false, timer = null, wake = null, started = 0;
+    let i = 0, left = 0, stepTotal = 0, endsAt = 0, paused = false, timer = null, wake = null, started = 0, turned = false;
 
     // Audio TTS voice coach (client-side Web Speech API)
     let voiceOn = false;
@@ -279,7 +279,8 @@
       $('g-count').textContent = `${Math.min(done + (s.kind === 'move' ? 1 : 0), moves)} / ${moves}`;
       $('g-where').textContent = s.finisher ? 'À la fin' : s.round ? `Tour ${s.round} sur ${s.rounds}` : '';
       $('g-player').classList.toggle('is-rest', s.kind === 'rest');
-      $('g-kind').textContent = s.kind === 'rest' ? 'Repos' : '';
+      turned = false;
+      $('g-kind').textContent = s.kind === 'rest' ? 'Repos' : s.sides ? 'Premier côté' : '';
       $('g-name').textContent = s.name;
       const art = s.art && document.querySelector(`template[data-art="${CSS.escape(s.art)}"]`);
       $('g-art').innerHTML = art ? art.innerHTML : '';
@@ -289,7 +290,7 @@
       const upcoming = nextMove(i);
       $('g-next').textContent = upcoming ? 'Ensuite : ' + upcoming.name : 'Dernière étape';
       $('g-done').textContent = s.kind === 'rest' ? 'Passer' : (s.seconds ? 'Fini' : 'Fait');
-      $('g-rest-ctrls').hidden = s.kind !== 'rest';
+      $('g-rest-ctrls').style.display = s.kind === 'rest' ? '' : 'none';
 
       // Prefill load & reps inputs for moves
       const logBox = $('g-log-box');
@@ -313,10 +314,9 @@
       if (s.seconds) {
         stepTotal = s.seconds;
         left = s.seconds; endsAt = Date.now() + left * 1000;
-        $('g-unit').textContent = s.kind === 'rest' ? 'repos' : (s.seconds >= 60 ? 'min' : 'secondes');
         tick();
         if (!paused) timer = setInterval(tick, 200);
-        speak(s.kind === 'rest' ? (upcoming ? `Repos. Ensuite ${upcoming.name}` : 'Repos') : `${s.name}, ${s.seconds} secondes`);
+        speak(s.kind === 'rest' ? (upcoming ? `Repos. Ensuite ${upcoming.name}` : 'Repos') : s.sides ? `${s.name}, ${Math.round(s.seconds / 2)} secondes par côté` : `${s.name}, ${s.seconds} secondes`);
       } else {
         $('g-big').textContent = s.amount;
         $('g-unit').textContent = 'répétitions';
@@ -327,8 +327,18 @@
     const tick = () => {
       const remaining = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
       if (remaining !== left && remaining <= 3 && remaining > 0) beep(660);
+      // One side after the other: said at half time, for the ear alone.
+      const now = steps[i];
+      if (now.sides && !turned && remaining <= stepTotal / 2) {
+        turned = true;
+        beep(880, 250);
+        if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
+        speak('Change de côté');
+        $('g-kind').textContent = 'Deuxième côté';
+      }
       left = remaining;
       $('g-big').textContent = fmt(left);
+      $('g-unit').textContent = now.kind === 'rest' ? 'repos' : (left >= 60 ? 'min' : 'secondes');
       setDialPct(stepTotal ? (100 * left / stepTotal) : 100);
       if (left <= 0) {
         beep(990, 300);

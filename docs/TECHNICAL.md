@@ -178,9 +178,13 @@ pictures are copyrighted or of unclear origin. A move added by hand has
 no drawing.
 
 Hard days. A declared or sensor-read illness rests the day; the day
-after a rest is a gentle flat walk (20 min). A red day trains at a
-lowered level, even several in a row (the deload guardrail handles
-streaks); only a red day with the level already at its floor becomes
+after a rest is a gentle flat walk (20 min). A red day trains lighter
+that day only (`training.lighten`: one tour less, never under two, or a
+shorter and flatter walk) and keeps its level; three red days in a row,
+a very negative TSB or an illness make a week of lighter sessions, the
+level kept too. The morning's choice is stored in `level_days` (`light`)
+and applied in `user_session_values`, so the site, the watch and the
+calendar agree. Only a red day with the level already at its floor becomes
 an active uphill walk (5 km/h, 5 %, 35 min or the session cap if shorter), at most once per rolling
 week (`training.tier_after_guardrail`, `coach_log.recovery_kind`). The
 calendar event is retitled on those days.
@@ -198,15 +202,15 @@ rating card). A moved session is stored in `postponed_sessions`;
 `missed_sessions.day_template` then gives that rest day the session
 (its type, the original slot), and every place that reads the day's plan
 uses it -- the morning decision, the watch, the calendar, Today, the
-chat. After a break -- the last two planned sessions of a type not done,
-or none done for more than ten days -- the morning starts that type one
-level lower, with no step up on top, once per day
+chat. After a break -- none of a type done for more than sixteen days, so
+that a weekly session missed once is not one -- the morning starts that
+type one level lower, with no step up on top, once per break
 (`missed_sessions.apply_layoff`). Sunday's review says how many
 sessions were done out of those planned.
 
 The coach's call is advice:
-on a day it cancelled (rest), replaced (a walk) or lightened (a lower
-level than last time), Today offers to send the planned session anyway
+on a day it cancelled (rest), replaced (a walk) or lightened (a red
+morning, or a lower level than last time), Today offers to send the planned session anyway
 (`day_actions.anyway_offer` / `send_anyway`, table `day_overrides`, at
 the current level or last time's). `garmin_api.refresh_today` then puts
 that session on the watch, and every later push from the site keeps it;
@@ -238,10 +242,11 @@ sitting most of the day to 1.5 physical work, workouts not counted). A cut never
 carbs follow it, and the Progrès page shows what the computed target
 would be.
 
-Kettlebell days use one of two 20/10 circuits
-(`training.KETTLEBELL_CIRCUITS`). A is the standing video workout (the
-waist pass both ways) with a deadlift, a one-arm row, the overhead
-triceps extension and a squeeze press added (full how-to in
+Kettlebell days use one of two interval circuits, 10 s of rest between
+moves (`training.KETTLEBELL_CIRCUITS`). A is the standing video workout
+(one waist pass, changing direction half way) with a single-leg
+deadlift, a one-arm row, the overhead triceps extension and a squeeze
+press added (full how-to in
 `exercise_library.DETAILED_CUES`, shown on Today and the Programme
 page): everything B works plus the back and the hinge, so it is
 the only circuit by default and can replace the upper-body day. B
@@ -250,9 +255,15 @@ curl, sit-up press) stays for "Circuits kettlebell" in Réglages
 (`kettlebell_circuits`: A, B or AB, read through
 `exercise_library.equipment_for`, so the watch, the Programme page and
 the two-way sync all follow it) and for the bonus workouts. The tour
-bands are for six moves; a longer circuit does fewer tours for the same
-number of efforts (3 x 10 at level 0, like 5 x 6) and still gains one
-tour per band. An own move goes between "every tour" and "once at the
+bands (levels 0-3, 4-7, 8-10) each add a tour; a longer circuit does
+fewer tours for about the same number of efforts (3 x 11 at level 0,
+like 5 x 7). The work time climbs to 30 s inside a band; the next one
+starts at the work time that keeps the total where it was, with harder
+versions of most moves (held 2 s, lowered in 3 s). A move done one side
+after the other (`exercise_library.ONE_SIDED`: row, single-leg deadlift,
+hammer curl) gets a full work time per side: its amount is both sides
+together, its variant says `sides`, the watch gets two steps in a row
+and the guided session says when to change. An own move goes between "every tour" and "once at the
 end" from the Programme page (`custom_moves.set_placement`). The
 session cap shortens the work time before it takes a tour away, so the
 top levels are not lighter than the ones below. Today also
@@ -316,16 +327,21 @@ skipped yesterday" and the dashboard all read it; the morning message
 gets `yesterday_session` when yesterday's session was not the plan.
 
 Daily status (`training.compute_status`): red on a strong red signal
-(resting-HR spike, low HRV, two "too hard" in a row) or any two reds;
+(resting-HR spike, low HRV) or any two reds;
 green when nothing is red, a core signal is green, still-tired muscles
 do not block it, and the yellows weigh at most 40 % of the signals
 (battery and stress count half). The vote bands are gentler than the
-"good night" marks (sleep 70+, readiness 55+ is green). Even on a
-yellow day a level goes up after `STEADY_SESSIONS` (2) sessions done at
+"good night" marks (sleep 70+, readiness 55+ is green). The status says
+how the body is today, not how strong it is: a green morning raises
+nothing by itself. The level follows the sessions done
+(`training.sessions_at_level`): up after `STEADY_SESSIONS` (2) done at
 that level without "too hard", or after one rated "too easy"
-(`training.steady_progress`); the morning message gets `progress_hint`
-with what will make the session go up. Green used to need every one of
-up to nine signals green, which held levels still for weeks.
+(`steady_progress`), on any day that is not red nor after a night felt
+bad; down after two "too hard" in a row (`too_hard`). A session missed,
+lighter, short or away neither counts nor starts the count again. The
+morning message gets `progress_hint` with what will make the session go
+up. A green morning used to raise the level at every session: the
+treadmill went from 1 to 10 in three weeks.
 
 One-tap rating (`quick_links.py`): the 21:00 check-in, when a session
 was planned and is not rated yet, sends an ntfy notification with three
@@ -527,27 +543,25 @@ afterwards" below)
                            applies the deload guardrail (3 reds in a
                            row, OR a single critically negative TSB
                            reading -> forced lighter week) on top of
-                           the daily status/level (training.plan_day:
+                           the daily status and the level (training.plan_day:
                            an illness -- declared with sick_until or
                            read from RHR/HRV/readiness plus battery,
                            stress and breathing -- turns the day into
-                           REST; a red day the level system cannot
-                           lighten further becomes a flat RECOVERY
-                           walk, never the same level-0 treadmill);
+                           REST; a red day makes the session lighter,
+                           and at level 0 becomes a RECOVERY walk, never the same level-0 treadmill);
                            circuits come from exercise_library.py
                            (kettlebell_kg in Settings swaps squat,
                            lunge, bridge, dips and superman for loaded
                            goblet squat/swing/press/row ladders; the
                            "kettlebell" session type is a 20 s on /
-                           10 s off interval workout of six standing
-                           moves, timed on the watch)
+                           10 s off interval workout, timed on the
+                           watch)
                            ladders (double progression: reps climb a
                            range, then a harder variant; the week's
                            alternative rotates); muscles.py turns
                            every logged activity into per-muscle
-                           fatigue (36 h half-life) and holds a level
-                           when tonight's main muscles are still
-                           tired; each level change is stored with its
+                           fatigue (36 h half-life), which counts in
+                           the day's status; each level change is stored with its
                            reason (coach_log.level_reason);
                            metrics.movement_summary judges yesterday's
                            steps/floors/intensity minutes/sitting time/

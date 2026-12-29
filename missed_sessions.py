@@ -13,6 +13,7 @@ made up by adding its work to the next ones: the level just holds
 """
 
 import datetime as dt
+import json
 import sqlite3
 from typing import Optional
 
@@ -21,10 +22,9 @@ import done_sessions
 import training
 
 CHOICES = ("none", "nowatch", "tomorrow")
-# A type not done for this long, or missed this many times in a row,
-# starts again one level lower.
-LAYOFF_DAYS = 10
-LAYOFF_MISSES = 2
+# A type not done for longer than this starts again one level lower: a
+# weekly session missed once (14 days between two) is not a break.
+LAYOFF_DAYS = 16
 LAYOFF_KEY = "layoff_lowered"
 
 
@@ -178,62 +178,78 @@ def _days_done_as(conn, user_id: int, session_type: str, start: str,
         == session_type)
 
 
+def _lowered(conn: sqlite3.Connection, user_id: int) -> dict:
+    """``{session type: day its level was last lowered for a break}``."""
+    raw = db.get_setting(conn, user_id, LAYOFF_KEY) or ""
+    try:
+        found = json.loads(raw)
+    except ValueError:
+        kind, _, day = raw.partition(":")  # one "type:date" before
+        found = {kind: day} if day else {}
+    return found if isinstance(found, dict) else {}
+
+
 def layoff(
     conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
 ) -> Optional[str]:
-    """Why this session should start again a level lower, or None: the
-    last ``LAYOFF_MISSES`` planned sessions of the type were not done, or
-    none was done for ``LAYOFF_DAYS`` days while some were planned."""
+    """Why this session should start again a level lower, or None: none
+    of the type done for more than ``LAYOFF_DAYS`` days while some were
+    planned. One lowering per such stretch, not one per morning."""
     planned = conn.execute(
         "SELECT c.local_date FROM coach_log c WHERE c.user_id = ? AND "
         "c.session_type = ? AND c.local_date < ? AND COALESCE(c.tier, 'train') "
         "= 'train' AND c.id = (SELECT MAX(id) FROM coach_log WHERE user_id = "
         "c.user_id AND local_date = c.local_date) ORDER BY c.local_date DESC "
-        "LIMIT 8", (user_id, session_type, date),
+        "LIMIT 20", (user_id, session_type, date),
     ).fetchall()
     if not planned:
         return None
 
+    tracks = training._tracks_workouts(conn, user_id, date)
+
     def done(day: str) -> bool:
         known = done_sessions.done_on(conn, user_id, day)
-        return bool(known) and known["session_type"] not in (
-            done_sessions.NOTHING, done_sessions.OTHER)
+        if known:
+            return known["session_type"] not in (
+                done_sessions.NOTHING, done_sessions.OTHER)
+        # Rated, or by someone who records nothing at all: done, as far
+        # as anyone can tell.
+        return not tracks or conn.execute(
+            "SELECT 1 FROM session_feedback WHERE user_id = ? AND local_date = ? "
+            "AND session_type = ?", (user_id, day, session_type)).fetchone() is not None
 
     # The same session done on another day than planned (moved by a day,
     # done on a rest day) is a session done: it is no break.
     elsewhere = _days_done_as(conn, user_id, session_type,
                               _plus(date, -60), _plus(date, -1))
-    recent = [row["local_date"] for row in planned[:LAYOFF_MISSES]]
-    if (len(recent) == LAYOFF_MISSES and not any(done(d) for d in recent)
-            and not any(day >= recent[-1] for day in elsewhere)):
-        return f"reprise : les {LAYOFF_MISSES} dernieres seances de ce type n'ont pas ete faites"
-    last_done = max(
+    # Never done as far as known: since the first one planned.
+    last = max(
         [row["local_date"] for row in planned if done(row["local_date"])][:1] + elsewhere,
-        default=None)
-    if last_done and (dt.date.fromisoformat(date)
-                      - dt.date.fromisoformat(last_done)).days > LAYOFF_DAYS:
-        return f"reprise : pas de seance de ce type depuis plus de {LAYOFF_DAYS} jours"
+        default=planned[-1]["local_date"])
+    last = max(last, _lowered(conn, user_id).get(session_type) or "")
+    if (dt.date.fromisoformat(date) - dt.date.fromisoformat(last)).days > LAYOFF_DAYS:
+        return "reprise : pas de seance de ce type depuis plus de 2 semaines"
     return None
 
 
 def apply_layoff(
     conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
 ) -> Optional[str]:
-    """Lower the level by one after a break (``layoff``), once per day
-    and type -- a second run of the morning the same day changes nothing.
+    """Lower the level by one after a break (``layoff``), once per
+    stretch -- a second run of the morning changes nothing.
 
     Returns:
         str | None: The reason, when the level went down.
     """
     reason = layoff(conn, user_id, session_type, date)
-    stamp = f"{session_type}:{date}"
-    if not reason or db.get_setting(conn, user_id, LAYOFF_KEY) == stamp:
+    if not reason:
         return None
     level = training.get_level(conn, user_id, session_type)
     if level <= training.LEVEL_MIN:
         return None
     training.set_level(conn, user_id, session_type, level - 1)
-    db.set_setting(conn, user_id, LAYOFF_KEY, stamp)
+    db.set_setting(conn, user_id, LAYOFF_KEY, json.dumps(
+        {**_lowered(conn, user_id), session_type: date}))
     conn.commit()
     return reason
 
@@ -353,7 +369,8 @@ if __name__ == "__main__":
                                       today=before_train)
     assert done_sessions.done_on(conn, uid, before_train)["session_type"] == kind[before_train]
 
-    # Two missed in a row: one level down, once per day.
+    # A real break (nothing of the type for over two weeks): one level
+    # down, once for the whole break.
     other = db.create_user(conn, "o", "pw-123456")
     for date in ("2026-10-20", "2026-10-22"):
         conn.execute(
@@ -362,25 +379,45 @@ if __name__ == "__main__":
             "'lower_body', 5, 'm', 'train')", (other, date))
         done_sessions.declare(conn, other, date, done_sessions.NOTHING, today=date)
     training.set_level(conn, other, "lower_body", 5)
-    assert "2 dernieres" in layoff(conn, other, "lower_body", "2026-10-24")
-    assert apply_layoff(conn, other, "lower_body", "2026-10-24")
+    assert layoff(conn, other, "lower_body", "2026-10-24") is None  # 2 misses: held
+    assert "2 semaines" in layoff(conn, other, "lower_body", "2026-11-06")
+    assert apply_layoff(conn, other, "lower_body", "2026-11-06")
     assert training.get_level(conn, other, "lower_body") == 4
-    assert apply_layoff(conn, other, "lower_body", "2026-10-24") is None  # rerun
+    for again in ("2026-11-06", "2026-11-09"):  # rerun, then the next one
+        assert apply_layoff(conn, other, "lower_body", again) is None
     assert training.get_level(conn, other, "lower_body") == 4
-    # One done since: back to normal.
+    # Another type's break leaves this one's stamp alone.
+    assert _lowered(conn, other) == {"lower_body": "2026-11-06"}
+    db.set_setting(conn, other, LAYOFF_KEY, "treadmill:2026-01-02")  # as it was stored
+    assert _lowered(conn, other) == {"treadmill": "2026-01-02"}
+    # A weekly session missed once, 14 days between two: no break.
     done_sessions.declare(conn, other, "2026-10-22", "lower_body", today="2026-10-22")
-    assert layoff(conn, other, "lower_body", "2026-10-24") is None
-    # Last done long ago: a break.
-    assert "10 jours" in layoff(conn, other, "lower_body", "2026-11-05")
+    assert layoff(conn, other, "lower_body", "2026-11-05") is None
+    assert layoff(conn, other, "lower_body", "2026-11-08")
+    conn.execute("INSERT INTO session_feedback VALUES (?, '2026-10-29', "
+                 "'lower_body', 'right', 'x')", (other,))
+    conn.execute(
+        "INSERT INTO coach_log (user_id, created_at, local_date, status, "
+        "session_type, level, message, tier) VALUES (?, 'x', '2026-10-29', "
+        "'green', 'lower_body', 5, 'm', 'train')", (other,))
+    assert layoff(conn, other, "lower_body", "2026-11-08") is None  # rated: done
+    conn.execute("DELETE FROM coach_log WHERE user_id = ? AND local_date = "
+                 "'2026-10-29'", (other,))
+    conn.execute("DELETE FROM session_feedback WHERE user_id = ?", (other,))
+    conn.commit()
     # In the morning decision: the level comes down one and says why,
     # with no step up on top -- even on a green morning.
     third = db.create_user(conn, "t", "pw-123456")
-    for date in ("2026-10-27", "2026-10-29"):
+    for date in ("2026-10-08", "2026-10-15"):
         conn.execute(
             "INSERT INTO coach_log (user_id, created_at, local_date, status, "
             "session_type, level, message, tier) VALUES (?, 'x', ?, 'green', "
             "'lower_body', 6, 'm', 'train')", (third, date))
         done_sessions.declare(conn, third, date, done_sessions.NOTHING, today=date)
+    conn.execute(  # someone who records workouts, just not these
+        "INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, "
+        "local_date, exercise_type) VALUES ('walk3', ?, '2026-10-20T18:00:00+00:00', "
+        "'2026-10-20T18:30:00+00:00', '2026-10-20', 79)", (third,))
     training.set_level(conn, third, "lower_body", 6)
     decided = training.plan_day(conn, third, "2026-10-31",
                                 {"session_type": "lower_body", "title": "Bas"},
@@ -400,10 +437,10 @@ if __name__ == "__main__":
         done_sessions.declare(conn, fourth, date, "treadmill", today=date)
     conn.commit()
     assert layoff(conn, fourth, "treadmill", "2026-11-20") is None
-    assert layoff(conn, fourth, "treadmill", "2026-11-28") is None  # 9 days: fine
+    assert layoff(conn, fourth, "treadmill", "2026-12-05") is None  # 16 days: fine
     # Nothing at all of that type for long: still a break.
-    assert "jours" in layoff(conn, fourth, "treadmill", "2026-12-05")
-    # Done on another day, but before the two misses: still a break.
+    assert layoff(conn, fourth, "treadmill", "2026-12-06")
+    # Done on another day, then two misses: the days since count.
     fifth = db.create_user(conn, "g", "pw-123456")
     done_sessions.declare(conn, fifth, "2026-11-15", "treadmill", today="2026-11-15")
     for date in ("2026-11-16", "2026-11-18"):
@@ -412,7 +449,13 @@ if __name__ == "__main__":
             "session_type, level, message, tier) VALUES (?, 'x', ?, 'green', "
             "'treadmill', 4, 'm', 'train')", (fifth, date))
     conn.commit()
-    assert "2 dernieres" in layoff(conn, fifth, "treadmill", "2026-11-20")
+    conn.execute(
+        "INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, "
+        "local_date, exercise_type) VALUES ('ride5', ?, '2026-11-20T18:00:00+00:00', "
+        "'2026-11-20T19:30:00+00:00', '2026-11-20', 8)", (fifth,))
+    conn.commit()
+    assert layoff(conn, fifth, "treadmill", "2026-11-20") is None
+    assert layoff(conn, fifth, "treadmill", "2026-12-02")
 
     # The week: planned against done.
     week = week_sessions(conn, other, "2026-10-26")

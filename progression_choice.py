@@ -88,13 +88,18 @@ def _change_text(before: dict, after: dict) -> str:
         parts.append(f"{a['rounds']} → {b['rounds']} tours")
     old = {m["slot"]: m for m in a.get("moves") or []}
     moves = [m for m in b.get("moves") or [] if m["slot"] in old]
-    timed = {(old[m["slot"]]["amount"], m["amount"]) for m in moves}
+    effort = session_history.effort
+    timed = {(effort(old[m["slot"]]), effort(m)) for m in moves}
     # A circuit where every move has the same work time (the kettlebell
     # intervals) says it once; otherwise move by move.
     if (moves and all(m["unit"] == "s" for m in moves) and len(timed) == 1
             and next(iter(timed))[0] != next(iter(timed))[1]):
         before_sec, after_sec = next(iter(timed))
         parts.append(f"{before_sec} → {after_sec} s d'effort")
+        harder = sum(old[m["slot"]]["name"] != m["name"] for m in moves)
+        if harder:
+            parts.append(f"{harder} mouvement{'s' if harder > 1 else ''} plus "
+                         f"dur{'s' if harder > 1 else ''}")
     else:
         for move in b.get("moves") or []:
             before_move = old.get(move["slot"])

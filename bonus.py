@@ -34,10 +34,14 @@ def _timed(slots, level, date, equipment) -> list[dict]:
     items = []
     for slot in slots:
         variant = exercise_library.variant_for(slot, level, date, equipment)
+        # One side after the other: a full work time for each.
+        sides = exercise_library.is_one_sided(slot, variant["key"])
         items.append({"slot": slot, "key": variant["key"],
                       "name": variant["name"],
-                      "amount": f"{BONUS_WORK_SEC} s", "cue": variant["cue"],
-                      "muscles": variant["muscles"], "value": BONUS_WORK_SEC,
+                      "amount": f"{'2 × ' if sides else ''}{BONUS_WORK_SEC} s",
+                      "cue": variant["cue"], "sides": sides,
+                      "muscles": variant["muscles"],
+                      "value": BONUS_WORK_SEC * (2 if sides else 1),
                       "garmin": list(variant["garmin"])})
     return items
 
@@ -151,7 +155,7 @@ def bonus_workouts(
             muscles.MUSCLES[m] for m in _main_muscles(workout["items"]) & fatigued
         )
         per_tour_s = sum(
-            (BONUS_WORK_SEC if item["amount"].endswith(" s") else 45)
+            (item["value"] if item["amount"].endswith(" s") else 45)
             + BONUS_REST_SEC for item in workout["items"]
         )
         workout["minutes"] = round(
@@ -171,7 +175,8 @@ def as_values(workout: dict) -> dict:
         "rounds": workout["tours"], "tours": workout["tours"],
         "rest_sec": BONUS_REST_SEC, "duration_min": workout["minutes"],
         "variants": {item["slot"]: {"name": item["name"],
-                                    "garmin": item["garmin"]}
+                                    "garmin": item["garmin"],
+                                    **({"sides": True} if item.get("sides") else {})}
                      for item in workout["items"]},
     })
     return values

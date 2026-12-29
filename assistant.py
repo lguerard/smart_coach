@@ -1406,11 +1406,13 @@ def tool_programme(conn, ctx, args) -> dict:
         "regles": (
             f"Un niveau monte d'un cran apres {training.STEADY_SESSIONS} "
             "seances faites a ce niveau sans 'trop dure', ou des une "
-            "seance notee 'trop facile', un jour non rouge ; jour jaune = "
-            "meme niveau ; jour rouge = seance allegee ou marche de "
-            "recuperation ; 3 jours rouges de suite ou une fatigue "
+            "seance notee 'trop facile' -- jamais grace a un matin vert seul ; "
+            "2 seances de suite notees 'trop dure' = un niveau de moins ; "
+            "plus de 2 semaines sans ce type de seance = un niveau de moins ; "
+            "jour rouge = seance allegee ce jour-la (ou marche de "
+            "recuperation), niveau garde ; 3 jours rouges de suite ou une fatigue "
             f"accumulee (TSB sous {training.TSB_DELOAD_THRESHOLD:g}) = "
-            "semaine allegee ; maladie = repos."),
+            "semaine allegee, niveau garde ; maladie = repos."),
         "duree_max_min": training.session_cap_min(conn, uid),
     }
     bell = training.heavier_bell_hint(conn, uid)

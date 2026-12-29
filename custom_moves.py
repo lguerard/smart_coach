@@ -323,16 +323,21 @@ def apply(
     variants = {k: v for k, v in (values.get("variants") or {}).items()
                 if k not in removed}
     # Replaced moves: same slot, same amount, another move of the family.
+    # A move done one side after the other counts two work times, any
+    # other one: the amount follows the move put there.
     equipment = exercise_library.equipment_for(conn, user_id) if swaps else {}
     for slot, key in swaps.items():
         if slot in variants:
             swapped = exercise_library.variant_by_key(slot, key, equipment)
             if swapped:
-                variants[slot] = {**{k: v for k, v in variants[slot].items()
-                                     if k in ("per", "range")}, **swapped}
+                out = exercise_library.put_move(
+                    {**out, "variants": variants}, slot,
+                    {**{k: v for k, v in variants[slot].items()
+                        if k in ("per", "range")}, **swapped})
+                variants = out["variants"]
+    seconds = 0
     rounds = values.get("rounds") or 1
     rest = values.get("rest_sec") or 0
-    seconds = 0
     for slot in removed & set(values):
         unit = exercise_library.LADDERS[slot]["unit"]
         seconds -= rounds * (_move_seconds(unit, values[slot]) + rest)
@@ -370,7 +375,7 @@ def apply(
     if finisher:
         out["finisher"] = finisher
     if "duration_min" in values:
-        out["duration_min"] = max(1, round(values["duration_min"] + seconds / 60))
+        out["duration_min"] = max(1, round(out["duration_min"] + seconds / 60))
     return out
 
 
@@ -529,4 +534,21 @@ if __name__ == "__main__":
     set_swap(conn, uid, "lower_body", "", "squats", None)
     assert apply(conn, uid, "lower_body", base)["variants"]["squats"]["key"] == \
         base["variants"]["squats"]["key"]
+    # A move put in the second waist tour's place, gone from circuit A,
+    # moves to the first one's at the next start.
+    mover = db.create_user(conn, "mover", "pw-123456")
+    conn.execute("INSERT INTO slot_swaps VALUES (?, 'kettlebell', 'A', "
+                 "'kb_around_world_rev_sec', 'kb_swing')", (mover,))
+    conn.commit()
+    db.init_db(conn)
+    assert swaps_for(conn, mover, "kettlebell", "A") == {
+        "kb_around_world_sec": "kb_swing"}
+    # Another move than a one-arm one in the row's place takes one work
+    # time, not two, and the session gets shorter by as much.
+    db.set_setting(conn, mover, "kettlebell_kg", "8")
+    a_kit = training.session_values("kettlebell", 3, date=a_day)
+    set_swap(conn, mover, "kettlebell", "A", "kb_row_sec", "kb_curl")
+    a_out = apply(conn, mover, "kettlebell", a_kit, "A")
+    assert a_out["kb_row_sec"] == a_kit["kb_row_sec"] // 2, a_out
+    assert a_out["duration_min"] < a_kit["duration_min"], a_out
     print("custom_moves.py: all checks passed")

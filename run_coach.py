@@ -10,8 +10,8 @@ exercise/sleep/wellness -- see ingest/garmin_api.py) instead of live
 Garmin Connect API calls at coaching time, and the payload
 additionally carries progress.weekly_progress() so the message can
 speak to actual weight/muscle-gain progress, not just today's
-snapshot. Also applies the deload guardrail on top of the daily +-1
-level adjustment, pushes tonight's session to the watch as a Garmin
+snapshot. Also applies the deload guardrail on top of the daily
+level decision, pushes tonight's session to the watch as a Garmin
 workout, and checks/announces achievement unlocks. One user's failure
 (e.g. an expired Calendar token) doesn't block the others.
 """

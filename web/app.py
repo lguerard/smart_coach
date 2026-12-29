@@ -1198,7 +1198,8 @@ def session_steps(values: dict, title: str, equipment: Optional[dict] = None) ->
                           "art": v.get("key"), "amount": values[slot],
                           "unit": "s" if timed else "reps",
                           "seconds": values[slot] if timed else None,
-                          "round": r + 1, "rounds": rounds, "slot": slot, "alts": alts})
+                          "round": r + 1, "rounds": rounds, "slot": slot, "alts": alts,
+                          "sides": bool(timed and v.get("sides"))})
             if rest and i < len(slots) - 1:
                 steps.append({"kind": "rest", "name": "Repos", "seconds": rest})
         if r < rounds - 1:
@@ -3388,12 +3389,13 @@ def _programme_blocks(conn: sqlite3.Connection, user_id: int) -> list[dict]:
             removed = custom_moves.removed_for(conn, user_id, session_type, circuit)
             fixed = custom_moves.overrides_for(conn, user_id, session_type, circuit)
             swaps = custom_moves.swaps_for(conn, user_id, session_type, circuit)
-            variants = dict(base.get("variants") or {})
-            planned = {slot: v.get("name") for slot, v in variants.items()}
+            planned = {slot: v.get("name")
+                       for slot, v in (base.get("variants") or {}).items()}
             for slot, key in swaps.items():
                 swapped = exercise_library.variant_by_key(slot, key, equipment)
-                if swapped and slot in variants:
-                    variants[slot] = swapped
+                if swapped and slot in planned:
+                    base = exercise_library.put_move(base, slot, swapped)
+            variants = base.get("variants") or {}
             library = [
                 {"slot": slot, "name": variants.get(slot, {}).get("name", slot),
                  "cue": variants.get(slot, {}).get("cue", ""),
@@ -3403,7 +3405,9 @@ def _programme_blocks(conn: sqlite3.Connection, user_id: int) -> list[dict]:
                           for a in exercise_library.alternatives(slot, equipment)
                           if a["key"] != variants.get(slot, {}).get("key")],
                  "unit": exercise_library.ladder(slot, equipment)["unit"],
-                 "amount": f"{fixed.get(slot, value)}{' s' if slot.endswith('_sec') else ''}",
+                 "amount": (f"2 × {fixed.get(slot, value) // 2} s"
+                            if variants.get(slot, {}).get("sides") else
+                            f"{fixed.get(slot, value)}{' s' if slot.endswith('_sec') else ''}"),
                  "fixed": slot in fixed, "step": steps.get(slot, 0),
                  "instead_of": variants.get(slot, {}).get("instead_of"),
                  "removed": slot in removed}

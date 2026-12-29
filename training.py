@@ -23,6 +23,7 @@ workout numbers. Changes from the original:
 
 import datetime as dt
 import json
+import math
 import sqlite3
 from typing import Optional
 
@@ -70,7 +71,7 @@ READINESS_VOTE_GREEN, READINESS_VOTE_RED = 55, 30
 HALF_WEIGHT_LABELS = {"Batterie", "Stress (veille)"}
 # Signals strong enough to turn the day red alone; any other red only
 # makes it yellow, two reds make it red.
-STRONG_RED_LABELS = {"FC de repos", "Ressenti", "VFC"}
+STRONG_RED_LABELS = {"FC de repos", "VFC"}
 # A yellow that holds the day back by itself: tonight's main muscles
 # still tired (muscles.session_vote) -- pushing them up a level is
 # exactly what not to do.
@@ -175,26 +176,61 @@ def set_deload_until(
     conn.commit()
 
 
-# Deload guardrail: the daily +-1 adjustment has no memory beyond
-# yesterday, so a bad stretch can grind on indefinitely one small step
-# at a time. 3 reds in a row instead forces a bigger cut and a
-# no-increase window, resetting the streak.
+# Deload guardrail: one red day is a lighter session that day; 3 reds in
+# a row (or accumulated fatigue, or an illness) make a whole week of
+# them. The level itself stays: a tired week takes no strength away, and
+# since levels only go up on sessions done, each one lost would cost two
+# good sessions to win back. Only the work moves a level (level_step).
 RED_STREAK_THRESHOLD = 3
 DELOAD_DAYS = 7
-DELOAD_LEVEL_CUT = 2
+# Lighter sessions still ahead on the first days after an illness.
+ILLNESS_LIGHT_DAYS_AFTER = 3
+LIGHT_INCLINE_CUT = 3  # treadmill points off on a lighter day
+LIGHT_DURATION = 0.75  # of a walk's length
+
+
+def lighten(values: dict) -> dict:
+    """The day's session made lighter: one tour less of the same moves
+    (never under two), or a shorter, flatter walk."""
+    minutes = values.get("duration_min") or 0
+    if "speed_kmh" in values:
+        return {**values, "duration_min": max(min(minutes, 15), round(minutes * LIGHT_DURATION)),
+                "incline_pct": max(0, (values.get("incline_pct") or 0) - LIGHT_INCLINE_CUT)}
+    rounds = values.get("rounds") or 1
+    if rounds < 3:
+        return values
+    out = {**values, "rounds": rounds - 1,
+           "duration_min": max(1, round(minutes * (rounds - 1) / rounds))}
+    if "tours" in out:
+        out["tours"] = rounds - 1
+    return out
+
+
+def is_light(
+    conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
+) -> bool:
+    """Whether the morning made that day's session lighter -- and the
+    person did not ask for the full one anyway (day_actions)."""
+    decided = _level_decided(conn, user_id, session_type, date)
+    if not decided or not decided.get("light"):
+        return False
+    import day_actions
+
+    return day_actions.anyway_for(conn, user_id, date) is None
 
 
 def _trigger_deload(
     conn: sqlite3.Connection, user_id: int, session_type: str, level: int,
     date: str, trigger: str,
 ) -> dict:
-    """Force the level cut + deload window, shared by both triggers.
+    """Open the week of lighter sessions, shared by every trigger; the
+    level is kept.
 
     Parameters:
         conn (sqlite3.Connection): smart_coach db connection.
         user_id (int): Owning user.
         session_type (str): Session type key.
-        level (int): Current level, before the cut.
+        level (int): Current level.
         date (str): ISO local date (today) -- deload window start.
         trigger (str): ``"red_streak"`` or ``"tsb"``, logged to
             ``deload_events`` for the Progress page's history.
@@ -203,11 +239,9 @@ def _trigger_deload(
         dict: ``level``, ``in_deload=True``, ``deload_triggered=True``,
         ``trigger``.
     """
-    new_level = max(level - DELOAD_LEVEL_CUT, LEVEL_MIN)
     ends_at = (
         dt.date.fromisoformat(date) + dt.timedelta(days=DELOAD_DAYS)
     ).isoformat()
-    set_level(conn, user_id, session_type, new_level)
     set_red_streak(conn, user_id, session_type, 0)
     set_deload_until(conn, user_id, session_type, ends_at)
     conn.execute(
@@ -217,8 +251,8 @@ def _trigger_deload(
     )
     conn.commit()
     return {
-        "level": new_level, "in_deload": True, "deload_triggered": True,
-        "trigger": trigger,
+        "level": level, "in_deload": True, "deload_triggered": True,
+        "trigger": trigger, "light": True,
     }
 
 
@@ -455,16 +489,16 @@ def tier_after_guardrail(
 ) -> Optional[dict]:
     """Active recovery for a red day the level system cannot absorb.
 
-    A red day normally trains at a lowered level (``adjust_level``),
-    including the second or third red day running -- the deload
-    guardrail handles streaks. Only a red day with the level already at
+    A red day normally trains lighter (``lighten``), including the
+    second or third red day running -- the deload guardrail handles
+    streaks. Only a red day with the level already at
     its floor, nothing left to lighten, becomes a walk: an active one,
     uphill, and at most ``ACTIVE_RECOVERY_PER_WEEK`` per rolling week;
     past that it trains at the floor level.
 
     Parameters:
         status (str | None): Today's ``compute_status`` result.
-        level (int | None): Today's level AFTER the guardrail.
+        level (int | None): Today's level.
         active_recent (int): ``active_recoveries_recent`` for today.
 
     Returns:
@@ -723,13 +757,13 @@ def apply_illness_deload(
     has been going badly," the wrong one for "the body is fighting
     something," which has no opinion about which session type is
     scheduled today. Called once illness_watch says suspected, this
-    cuts every type in one pass instead of waiting for each one to
-    separately rack up its own red streak, which a sick week spread
+    makes every type lighter in one pass instead of waiting for each one
+    to separately rack up its own red streak, which a sick week spread
     across different session types might never do.
 
-    Idempotent by design: a type already inside an active deload
-    window is left alone rather than cut again, so calling this every
-    morning the watch stays suspected does not compound the cut.
+    Idempotent: a type already inside an active window only has it
+    stretched to ``ILLNESS_LIGHT_DAYS_AFTER`` days from today, so the
+    first sessions after a long illness are lighter too.
 
     Parameters:
         conn (sqlite3.Connection): smart_coach db connection.
@@ -738,7 +772,7 @@ def apply_illness_deload(
 
     Returns:
         dict[str, dict]: ``_trigger_deload`` result per session type
-        this call actually cut; types already in deload are omitted
+        this call opened a window for; types already in deload are omitted
         entirely (empty dict if illness was already accounted for
         everywhere).
     """
@@ -746,7 +780,11 @@ def apply_illness_deload(
     for session_type in SESSION_LABEL_FR:
         deload_until = get_deload_until(conn, user_id, session_type)
         if deload_until is not None and date <= deload_until:
-            continue  # already reduced -- don't cut further
+            stretched = (dt.date.fromisoformat(date) + dt.timedelta(
+                days=ILLNESS_LIGHT_DAYS_AFTER)).isoformat()
+            if stretched > deload_until:
+                set_deload_until(conn, user_id, session_type, stretched)
+            continue
         level = get_level(conn, user_id, session_type)
         triggered[session_type] = _trigger_deload(
             conn, user_id, session_type, level, date, "illness",
@@ -756,17 +794,19 @@ def apply_illness_deload(
 
 def apply_deload_guardrail(
     conn: sqlite3.Connection, user_id: int, session_type: str, status: str,
-    date: str, tsb: Optional[float] = None,
+    date: str, tsb: Optional[float] = None, step: int = 0,
 ) -> dict:
-    """Adjust today's level, applying the deload guardrail on top of
-    the normal +-1 rule.
+    """Today's level and whether the session is lighter.
 
-    Two independent triggers force a deload: 3 reds in a row (the
-    original guardrail), or TSB dropping below
-    ``TSB_DELOAD_THRESHOLD`` -- the latter fires on a single reading
-    (no streak needed), since TSB is already a smoothed 42d/7d signal
-    that can miss the red-streak counter entirely (e.g. red/yellow/
-    red never reaches 3 in a row while fatigue keeps climbing).
+    The body decides the day, the work decides the level: a red day (or
+    a deload window) makes today's session lighter and leaves the level
+    where it is; ``step`` -- what the sessions done say (``level_step``)
+    -- moves it on any other day.
+
+    Two triggers open a week of lighter sessions: 3 reds in a row, or
+    TSB dropping below ``TSB_DELOAD_THRESHOLD`` -- the latter on a single
+    reading, since TSB is already a smoothed 42d/7d signal that catches
+    what a red/yellow/red streak never does.
 
     Parameters:
         conn (sqlite3.Connection): smart_coach db connection.
@@ -776,13 +816,13 @@ def apply_deload_guardrail(
         date (str): ISO local date (today).
         tsb (float | None): Yesterday's Training Stress Balance
             (``training_load.latest_training_load``), if computed yet.
+        step (int): -1, 0 or +1, from the sessions done.
 
     Returns:
-        dict: ``level`` (new level, already persisted),
-        ``in_deload`` (a deload window is active today),
-        ``deload_triggered`` (this call is what triggered it), and
-        ``trigger`` (``"red_streak"`` or ``"tsb"``) only present when
-        ``deload_triggered`` is true.
+        dict: ``level`` (already persisted), ``light`` (lighter session
+        today), ``in_deload`` (a window is active today),
+        ``deload_triggered`` (this call opened it), and ``trigger``
+        (``"red_streak"`` or ``"tsb"``) only when it did.
     """
     level = get_level(conn, user_id, session_type)
     deload_until = get_deload_until(conn, user_id, session_type)
@@ -801,29 +841,20 @@ def apply_deload_guardrail(
                 conn, user_id, session_type, level, date, "red_streak",
             )
         set_red_streak(conn, user_id, session_type, streak)
-        new_level = adjust_level(level, status)
-        set_level(conn, user_id, session_type, new_level)
-        return {
-            "level": new_level, "in_deload": in_deload,
-            "deload_triggered": False,
-        }
+        return {"level": level, "in_deload": in_deload,
+                "deload_triggered": False, "light": True}
 
     set_red_streak(conn, user_id, session_type, 0)
     if in_deload:
-        # Hold the level through the deload window regardless of a
-        # green/yellow day -- the point is a forced lighter week, not
-        # a one-day pause.
-        return {
-            "level": level, "in_deload": True, "deload_triggered": False,
-        }
+        return {"level": level, "in_deload": True,
+                "deload_triggered": False, "light": True}
     if deload_until is not None:
         # Window just ended: clear it so next time starts fresh.
         set_deload_until(conn, user_id, session_type, None)
-    new_level = adjust_level(level, status)
+    new_level = max(LEVEL_MIN, min(LEVEL_MAX, level + step))
     set_level(conn, user_id, session_type, new_level)
-    return {
-        "level": new_level, "in_deload": False, "deload_triggered": False,
-    }
+    return {"level": new_level, "in_deload": False,
+            "deload_triggered": False, "light": False}
 
 
 def rhr_baseline(
@@ -1122,7 +1153,9 @@ def _feedback_vote(feedback: Optional[list[str]]) -> Optional[str]:
         return None
     streak = feedback[:FEEDBACK_STREAK]
     if all(r == "hard" for r in streak):
-        return "red"
+        # Says the level is too high (level_step lowers it), not that
+        # the body is unwell today: never a red of its own.
+        return "yellow"
     if all(r == "easy" for r in streak):
         return "green"
     return None
@@ -1235,10 +1268,13 @@ def compute_status(
     """Combine wellness signals into a green/yellow/red daily status.
 
     Green used to need EVERY signal green -- up to nine of them -- so an
-    average night or a slightly low battery held the level forever. Now:
+    average night or a slightly low battery held the level forever. The
+    status says how the body is today -- a red day trains lighter -- and
+    no longer moves the level, which follows the sessions done
+    (``level_step``):
 
-    - red: a strong signal is red (resting HR spike, HRV low, two "too
-      hard" in a row), or two signals are;
+    - red: a strong signal is red (resting HR spike, HRV low), or two
+      signals are;
     - green: nothing red, at least one core signal green, and the
       yellows weigh at most 40 % of the signals (battery and stress
       count half);
@@ -1310,63 +1346,121 @@ def _away_now_or_last(
                 and life_modes.without_equipment(conn, user_id, row["day"]))
 
 
-def steady_progress(
+def _tracks_workouts(conn: sqlite3.Connection, user_id: int, date: str) -> bool:
+    """Whether this person records workouts at all. Without any logged
+    lately, "nothing logged" says nothing about a session."""
+    since = (dt.date.fromisoformat(date)
+             - dt.timedelta(days=LAST_SESSION_LOOKBACK_DAYS)).isoformat()
+    return conn.execute(
+        "SELECT 1 FROM exercise_sessions WHERE user_id = ? AND "
+        "local_date >= ? LIMIT 1", (user_id, since)).fetchone() is not None
+
+
+def sessions_at_level(
     conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
     level: int,
-) -> Optional[str]:
-    """Why a yellow day should still raise the level, if it should.
+) -> list[Optional[str]]:
+    """The ratings (None when unrated) of the sessions of this type
+    really done at this level before ``date``, newest first, since the
+    level was last different -- at most ``STEADY_SESSIONS``.
 
-    Levels are meant to move: a level that has simply been done, again
-    and again, without trouble, is too easy. Two ways up on a day that
-    is not red:
-
-    - the last session of this type was rated "too easy";
-    - the last ``STEADY_SESSIONS`` sessions of this type were done at
-      this very level (recorded, declared or rated), none rated "too
-      hard" and none on a red day.
-
-    Returns:
-        str | None: The reason, in French, or None.
+    A session skipped, replaced, shortened, done away without equipment
+    or made lighter (a red morning) neither counts nor starts the count
+    again. One rated "too hard" always counts, lighter or not. The type
+    done on another day than planned counts like the planned one.
     """
     import done_sessions
     import habits
+    import life_modes
+    import missed_sessions
 
-    if (_last_was_short(conn, user_id, session_type, date)
-            or _away_now_or_last(conn, user_id, session_type, date)):
-        return None
-    last = recent_feedback(conn, user_id, session_type, limit=1)
-    if last and last[0] == "easy":
-        return "ta derniere seance de ce type etait trop facile"
-    rows = conn.execute(
-        "SELECT c.local_date, c.level, c.status, c.tier FROM coach_log c "
+    since = (db.get_setting(conn, user_id, BELL_CHANGED_KEY) or ""
+             if session_type in LOADED_TYPES else "")
+    tracks = _tracks_workouts(conn, user_id, date)
+    planned = conn.execute(
+        "SELECT c.local_date, c.level FROM coach_log c "
         "WHERE c.user_id = ? AND c.local_date < ? AND c.session_type = ? "
         "AND c.id = (SELECT MAX(id) FROM coach_log WHERE user_id = c.user_id "
         "AND local_date = c.local_date) "
         "AND COALESCE(c.tier, 'train') = 'train' "
-        "ORDER BY c.local_date DESC LIMIT ?",
-        (user_id, date, session_type, STEADY_SESSIONS),
+        "ORDER BY c.local_date DESC LIMIT 20", (user_id, date, session_type),
     ).fetchall()
-    if len(rows) < STEADY_SESSIONS:
-        return None
-    for row in rows:
-        if (row["level"] != level or row["status"] == "red"
-                or habits.is_short(conn, user_id, row["local_date"])):
-            return None
-        rating = conn.execute(
-            "SELECT rating FROM session_feedback WHERE user_id = ? AND "
-            "local_date = ?", (user_id, row["local_date"]),
+    levels = {row["local_date"]: row["level"] for row in planned}
+    # The level changes on a planned morning: an unplanned session was
+    # done at this one only if a planned day before it already had it.
+    first = None
+    for row in planned:
+        # Levels change on another weight: what came before is over.
+        if row["level"] != level or (since and row["local_date"] < since[:10]):
+            break
+        first = row["local_date"]
+    if first is None:
+        return []
+    yesterday = (dt.date.fromisoformat(date) - dt.timedelta(days=1)).isoformat()
+    days = {day for day in levels if day >= first} | set(
+        missed_sessions._days_done_as(conn, user_id, session_type, first, yesterday))
+    out: list[Optional[str]] = []
+    for day in sorted(days, reverse=True):
+        rated = conn.execute(
+            "SELECT rating, created_at FROM session_feedback WHERE user_id = ? "
+            "AND local_date = ? AND session_type = ?", (user_id, day, session_type),
         ).fetchone()
-        if rating and rating["rating"] == "hard":
-            return None
-        done = done_sessions.done_on(conn, user_id, row["local_date"])
-        did_this = (
-            done_sessions.actual_type(
-                conn, user_id, row["local_date"], session_type, row["tier"],
-            ) == session_type
-        )
-        if not did_this or (done is None and rating is None):
-            return None
+        rating = (rated["rating"] if rated
+                  and not (since and rated["created_at"] <= since) else None)
+        if done_sessions.actual_type(
+                conn, user_id, day, session_type, TIER_TRAIN) != session_type:
+            continue
+        known = done_sessions.done_on(conn, user_id, day)
+        if known is None and rated is None and tracks:
+            continue
+        eased = (is_light(conn, user_id, session_type, day)
+                 or habits.is_short(conn, user_id, day)
+                 or life_modes.without_equipment(conn, user_id, day))
+        if eased and rating != "hard":
+            continue
+        out.append(rating)
+        if len(out) >= STEADY_SESSIONS:
+            break
+    return out
+
+
+def steady_progress(
+    conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
+    level: int,
+) -> Optional[str]:
+    """Why the level should go up, if it should: the sessions done.
+
+    The only way up, whatever the morning's colour (a green morning says
+    the body is fresh, not that the level has become easy):
+
+    - the last session done at this level was rated "too easy";
+    - the last ``STEADY_SESSIONS`` done at this level (recorded, declared
+      or rated) were not rated "too hard".
+
+    Returns:
+        str | None: The reason, in French, or None.
+    """
+    if (_last_was_short(conn, user_id, session_type, date)
+            or _away_now_or_last(conn, user_id, session_type, date)):
+        return None
+    ratings = sessions_at_level(conn, user_id, session_type, date, level)
+    if ratings and ratings[0] == "easy":
+        return "ta derniere seance de ce type etait trop facile"
+    if len(ratings) < STEADY_SESSIONS or "hard" in ratings:
+        return None
     return f"{STEADY_SESSIONS} seances faites a ce niveau sans difficulte"
+
+
+def too_hard(
+    conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
+    level: int,
+) -> Optional[str]:
+    """Why the level should come down, if it should: the last two
+    sessions done at it were both rated "too hard"."""
+    ratings = sessions_at_level(conn, user_id, session_type, date, level)
+    if len(ratings) == STEADY_SESSIONS and set(ratings) == {"hard"}:
+        return f"tes {STEADY_SESSIONS} dernieres seances de ce type etaient trop dures"
+    return None
 
 
 # Session values other than a move's amount, named for the next-step
@@ -1409,8 +1503,12 @@ def next_step_fr(
         name_next = variants_next.get(key, {}).get("name")
         if before == after and name_now == name_next:
             continue
+        sides = ""
+        if variants_now.get(key, {}).get("sides") and variants_next.get(key, {}).get("sides"):
+            before, after, sides = before // 2, after // 2, " par côté"
         label, unit = _STEP_LABELS.get(
             key, (name_now or key, " s" if key.endswith("_sec") else ""))
+        unit += sides
         def fr(n):
             return f"{n:g}".replace(".", ",")
         if name_now and name_next and name_now != name_next:
@@ -1436,8 +1534,14 @@ def progress_hint(
 
     if level >= LEVEL_MAX or life_modes.without_equipment(conn, user_id, date):
         return None
+    if is_light(conn, user_id, session_type, date):
+        return None  # a lighter day does not count towards the next level
     if steady_progress(conn, user_id, session_type, date, level):
         return "la prochaine seance de ce type montera d'un cran"
+    done = sessions_at_level(conn, user_id, session_type, date, level)
+    if done and "hard" not in done:
+        return ("fais la seance : reussie, la prochaine de ce type montera "
+                "d'un cran")
     return (
         "fais la seance et note-la : 'trop facile' la fait monter "
         f"des la prochaine fois, sinon elle monte apres {STEADY_SESSIONS} "
@@ -1539,28 +1643,6 @@ def _calibration_note(share: int, constant: str) -> Optional[str]:
             "plus grand-chose."
         )
     return None
-
-
-def adjust_level(
-    level: int, status: str, lo: int = LEVEL_MIN, hi: int = LEVEL_MAX,
-) -> int:
-    """Apply the day's status to a session type's current level.
-
-    Parameters:
-        level (int): Current level for the session type.
-        status (str): ``"green"``, ``"yellow"``, or ``"red"``.
-        lo (int): Floor.
-        hi (int): Ceiling.
-
-    Returns:
-        int: New level. Green +1 (capped), yellow unchanged,
-        red -1 (floored).
-    """
-    if status == "green":
-        return min(level + 1, hi)
-    if status == "red":
-        return max(level - 1, lo)
-    return level
 
 
 def schedule_for_user(
@@ -1778,8 +1860,7 @@ def calisthenics_values(
 # the floor one last. B (chest, triceps, biceps, abs) stays for "AB",
 # alternating day by day, and for the bonus workouts.
 KETTLEBELL_CIRCUITS = {
-    "A": ("kb_woodchop_sec", "kb_around_world_sec", "kb_around_world_rev_sec",
-          "kb_goblet_squat_sec",
+    "A": ("kb_woodchop_sec", "kb_around_world_sec", "kb_goblet_squat_sec",
           "kb_deadlift_sec", "kb_row_sec", "kb_upright_row_sec",
           "kb_curl_sec", "kb_triceps_ext_sec", "kb_squeeze_press_sec"),
     "B": ("kb_floor_press_sec", "kb_russian_twist_sec", "kb_triceps_ext_sec",
@@ -1802,49 +1883,55 @@ def kettlebell_circuit(date: Optional[str], equipment: Optional[dict] = None) ->
 KETTLEBELL_REST_SEC = 10
 KETTLEBELL_MIN_WORK_SEC = 20
 KETTLEBELL_WARMUP_MIN = 3
-# Level bands -> tours of the circuit. Inside a band the work time
-# climbs 20 -> 30 s; the next band adds a tour and goes back to 20 s
-# (the same double progression as the circuits, with time). Five tours
-# from the start: two (6 min of work) did nothing, the person said so.
-# 5 tours at 20 s is ~18 min with the warm-up; 7 at 30 s would be 31,
-# so the session cap trims the top levels to 6.
-KETTLEBELL_TOURS = ((range(0, 4), 5), (range(4, 7), 6), (range(7, 11), 7))
-KETTLEBELL_TOURS_MOVES = 6  # the circuit size the tours above are for
+# Level bands. Inside one the work time climbs to 30 s; the next adds a
+# tour, moves on to the harder version of the moves (exercise_library's
+# rungs, same bands) and takes off the work time that keeps the total
+# where it was -- it used to drop when a tour more meant 20 s again.
+KETTLEBELL_BANDS = (range(0, 4), range(4, 8), range(8, 11))
+KETTLEBELL_MAX_WORK_SEC = 30
+# Efforts a session starts with, whatever the circuit's length: three
+# tours of the long circuit, five of the short one. Two tours (6 min of
+# work) did nothing, the person said so.
+KETTLEBELL_FIRST_EFFORTS = 30
 
 
 def kettlebell_values(
     level: int, cap_min: int = DEFAULT_SESSION_CAP_MIN,
     date: Optional[str] = None, equipment: Optional[dict] = None,
 ) -> dict:
-    """Level -> the 20/10 kettlebell interval session.
+    """Level -> the kettlebell interval session.
 
     Nine or six moves with one kettlebell -- circuit A (woodchop,
-    around the waist, goblet squat, deadlift, one-arm row, upright row,
-    curl, overhead triceps extension, squeeze press) or circuit B
-    (floor press, Russian twist, overhead triceps extension, pull-over,
-    hammer curl, sit-up press), alternating by date -- each
-    ``work_sec`` on and 10 s off, repeated ``tours`` times. Tours drop
-    if they would not fit in ``cap_min``.
+    around the waist, goblet squat, single-leg deadlift, one-arm row,
+    upright row, curl, triceps extension, squeeze press) or circuit B
+    (floor press, Russian twist, triceps extension, pull-over, hammer
+    curl, sit-up press), alternating by date -- each ``work`` seconds on
+    and 10 s off, repeated ``tours`` times. A move done one side after
+    the other (``sides`` in its variant) lasts two work times, one per
+    side, without a rest between. Tours drop if they would not fit in
+    ``cap_min``.
     """
     moves = KETTLEBELL_CIRCUITS[kettlebell_circuit(date, equipment)]
     level = max(LEVEL_MIN, min(LEVEL_MAX, level))
-    band, tours = next(
-        (band, tours) for band, tours in KETTLEBELL_TOURS if level in band
-    )
-    # The bands count tours of six moves; a longer circuit starts with
-    # fewer tours for the same number of efforts (5 x 6 ~ 3 x 10), and
-    # still gains one tour per band, so a band up is never the same
-    # tours with less work.
-    band_index = next(i for i, (b, _) in enumerate(KETTLEBELL_TOURS) if b is band)
-    first = KETTLEBELL_TOURS[0][1]
-    tours = max(2, round(first * KETTLEBELL_TOURS_MOVES / len(moves))) + band_index
+    band_index, band = next(
+        (i, band) for i, band in enumerate(KETTLEBELL_BANDS) if level in band)
+    shares = {
+        move: 2 if exercise_library.is_one_sided(
+            move, exercise_library.variant_for(move, level, date, equipment)["key"])
+        else 1 for move in moves}
+    efforts = sum(shares.values())
+    # A longer circuit starts with fewer tours for the same number of
+    # efforts, and still gains one tour per band.
+    tours = max(2, math.ceil(KETTLEBELL_FIRST_EFFORTS / efforts)) + band_index
+    first_work = KETTLEBELL_MIN_WORK_SEC if band_index == 0 else round(
+        KETTLEBELL_MAX_WORK_SEC * (tours - 1) / tours)
     position = (level - band.start) / max(1, len(band) - 1)
-    work = KETTLEBELL_MIN_WORK_SEC + round(10 * position)
+    work = first_work + round((KETTLEBELL_MAX_WORK_SEC - first_work) * position)
+    rest_sec = len(moves) * KETTLEBELL_REST_SEC
 
     def fitting_work(t: int) -> int:
         """The longest work time that keeps ``t`` tours in the cap."""
-        return int((cap_min - KETTLEBELL_WARMUP_MIN) * 60
-                   / (t * len(moves))) - KETTLEBELL_REST_SEC
+        return int(((cap_min - KETTLEBELL_WARMUP_MIN) * 60 / t - rest_sec) / efforts)
 
     # The cap shortens the work time first, and only takes tours away
     # once even the shortest work time no longer fits: dropping a tour
@@ -1852,11 +1939,11 @@ def kettlebell_values(
     while tours > 1 and fitting_work(tours) < KETTLEBELL_MIN_WORK_SEC:
         tours -= 1
     work = max(10, min(work, fitting_work(tours)))
-    per_tour_min = len(moves) * (work + KETTLEBELL_REST_SEC) / 60
-    values = {move: work for move in moves}
+    values = {move: work * share for move, share in shares.items()}
     values.update({
         "rest_sec": KETTLEBELL_REST_SEC, "tours": tours, "rounds": tours,
-        "duration_min": round(KETTLEBELL_WARMUP_MIN + tours * per_tour_min),
+        "duration_min": round(KETTLEBELL_WARMUP_MIN
+                              + tours * (efforts * work + rest_sec) / 60),
     })
     return _laddered(values, level, date, equipment)
 
@@ -1905,6 +1992,8 @@ def user_session_values(
                    | joint_prehab.session_protected_muscles(conn, user_id, date))
         if injured:
             values = life_modes.filter_session_for_injuries(values, injured, equipment)
+        if is_light(conn, user_id, session_type, date):
+            values = lighten(values)
         if habits.is_short(conn, user_id, date):
             values = habits.shorten(values)
     return values
@@ -1956,9 +2045,11 @@ def format_description_fr(
                 else "/cote" if slot == "side_plank_sec"
                 else variants.get(slot, {}).get("per", "")
             )
+            if variants.get(slot, {}).get("sides"):
+                value, per = value // 2, "/cote"
             parts.append(f"{name} {value}{unit}{per}")
         effort = (
-            f", {next(iter(v for k, v in values.items() if k.endswith('_sec')))}"
+            f", {next(v // (2 if variants.get(k, {}).get('sides') else 1) for k, v in values.items() if k.endswith('_sec') and k != 'rest_sec')}"
             f" s d'effort / {values['rest_sec']} s de repos par mouvement"
             if values.get("rest_sec") else ""
         )
@@ -2051,14 +2142,12 @@ LAST_SESSION_LOOKBACK_DAYS = 14
 def progression_gate(
     conn: sqlite3.Connection, user_id: int, session_type: str, date: str,
 ) -> Optional[str]:
-    """Why a green day should NOT raise the level, if there is a reason.
+    """Why the level should NOT go up today, if there is a reason.
 
-    The rule progression systems that people trust share: you only move
-    up on work you actually did and handled. A green morning says the
-    body is fresh; it says nothing about whether last time's session of
-    this type was done, or how it went. One "too hard" or one skipped
-    session holds the level (two "too hard" already turn the day red
-    through the feedback vote).
+    On top of ``steady_progress`` (the sessions done): the last session
+    of the type was too hard, short, away or skipped. One skipped holds
+    the level until the next one is done; it does not start the count
+    again.
 
     Returns:
         str | None: The reason, in French, or None when the level may
@@ -2083,14 +2172,7 @@ def progression_gate(
         "ORDER BY local_date DESC LIMIT 1",
         (user_id, session_type, date, since, user_id),
     ).fetchone()
-    # Only for someone who records their workouts at all: without any
-    # logged activity lately, "nothing logged" says nothing about the
-    # session, and the gate would hold the level forever.
-    tracks = conn.execute(
-        "SELECT 1 FROM exercise_sessions WHERE user_id = ? AND "
-        "local_date >= ? LIMIT 1", (user_id, since),
-    ).fetchone()
-    if last and tracks:
+    if last and _tracks_workouts(conn, user_id, date):
         import done_sessions
 
         # Done = a session-like activity that day (done_sessions: not a
@@ -2123,7 +2205,8 @@ _STATUS_FR = {"green": "vert", "yellow": "jaune", "red": "rouge"}
 def level_reason(
     before: int, after: int, status: str, gate: Optional[str],
     deload: dict, signals: list[tuple[str, str, str]],
-    steady: Optional[str] = None,
+    why: Optional[str] = None, done: Optional[list] = None,
+    bad_night: bool = False,
 ) -> str:
     """One sentence on why tonight's level is what it is.
 
@@ -2131,10 +2214,12 @@ def level_reason(
         before (int): Level before today's decision.
         after (int): Level after it.
         status (str): Today's status.
-        gate (str | None): ``progression_gate`` reason, if it held a
-            green day.
+        gate (str | None): ``progression_gate`` reason, if any.
         deload (dict): ``apply_deload_guardrail`` output.
         signals (list): ``_all_votes`` output.
+        why (str | None): ``steady_progress`` or ``too_hard`` reason.
+        done (list | None): ``sessions_at_level`` output.
+        bad_night (bool): The person calls last night bad.
 
     Returns:
         str: French, plain language, the deciding signals named.
@@ -2144,25 +2229,25 @@ def level_reason(
         return f" ({', '.join(names[:3])})" if names else ""
 
     if deload.get("deload_triggered"):
-        why = _DELOAD_REASON[deload["trigger"]][0]
-        return f"semaine allegee declenchee ({why}) : niveau {before} -> {after}"
+        cause = _DELOAD_REASON[deload["trigger"]][0]
+        return (f"semaine allegee declenchee ({cause}) : seances plus legeres, "
+                f"niveau garde a {after}")
     if deload.get("in_deload"):
-        return f"semaine allegee en cours : niveau maintenu a {after}"
+        return f"semaine allegee en cours : niveau garde a {after}"
     if status == "red":
-        if after == before:
-            return f"jour rouge{_named('red')}, niveau deja au minimum"
-        return f"jour rouge{_named('red')} : niveau {before} -> {after}"
-    if status == "green":
-        if gate:
-            return f"jour vert mais {gate} : niveau maintenu a {after}"
-        if after == before:
-            return f"jour vert, niveau maximum ({after}) atteint"
-        return f"jour vert{_named('green')} : niveau {before} -> {after}"
-    if steady and gate:
-        return f"{steady}, mais {gate} : niveau maintenu a {after}"
-    if steady and after > before:
-        return f"{steady} : niveau {before} -> {after}"
-    return f"jour jaune{_named('yellow')} : niveau maintenu a {after}"
+        return f"jour rouge{_named('red')} : seance allegee, niveau garde a {after}"
+    if after != before:
+        return f"{why} : niveau {before} -> {after}"
+    if after >= LEVEL_MAX:
+        return f"niveau maximum ({after}) atteint"
+    if why and bad_night:
+        return f"{why}, mais mauvaise nuit : niveau maintenu a {after}"
+    if gate:
+        return (f"{why}, mais {gate}" if why else gate) + f" : niveau maintenu a {after}"
+    left = max(1, STEADY_SESSIONS - len(done or []))
+    return (f"encore {left} seance{'s' if left > 1 else ''} reussie"
+            f"{'s' if left > 1 else ''} a ce niveau avant de monter : "
+            f"niveau maintenu a {after}")
 
 
 # Session types whose moves carry the kettlebell's weight.
@@ -2291,9 +2376,10 @@ def plan_day(
     the inline code did; the calendar and the watch stay in the caller.
 
     Order of decisions: an illness (declared, or read from the sensors)
-    cuts every session type and rests the day, skipping the level
-    system entirely; otherwise the normal level adjustment runs and a
-    red day it cannot absorb (level already at its floor) becomes an
+    rests the day and opens a lighter week, skipping the level system
+    entirely; otherwise the sessions done move the level
+    (``steady_progress``, ``too_hard``), a red day makes tonight lighter
+    without touching it, and a red day at the level's floor becomes an
     active recovery walk, at most once a week.
 
     Parameters:
@@ -2333,8 +2419,7 @@ def plan_day(
         if tier_info is None and decided is not None:
             # Already decided today (the morning run again, a planning
             # changed and changed back): the same level, not one more
-            # step -- a green day once moved it at every run. A level
-            # set by hand since is kept as it is.
+            # step. A level set by hand since is kept as it is.
             level = get_level(conn, user_id, session_type)
             reason = (decided.get("reason") if level == decided["level"]
                       else f"niveau regle a la main : {level}")
@@ -2350,38 +2435,31 @@ def plan_day(
         elif tier_info is None:
             import missed_sessions
 
-            # Back after a break (missed twice in a row, or none for ten
-            # days): one level lower, and no step up on top of it.
+            # Back after a break (no session of the type for a while):
+            # one level lower, and no step on top of it.
             restart = missed_sessions.apply_layoff(
                 conn, user_id, session_type, date)
             before = get_level(conn, user_id, session_type)
-            # A yellow day still moves the level up when the level has
-            # clearly been mastered (steady_progress); the day itself
-            # stays yellow.
-            # ...but not after a night the person calls bad: it holds.
-            steady = (
-                steady_progress(conn, user_id, session_type, date, before)
-                if status == "yellow" and wellness.get("sleep_felt") != "bad"
-                and not restart else None
-            )
-            effective = "green" if steady else status
-            if restart and effective == "green":
-                effective = "yellow"
-            gate = (
-                progression_gate(conn, user_id, session_type, date)
-                if effective == "green" else None
-            )
-            # A held green day moves the level like a yellow one; the
-            # day itself stays green (the body is fine, the level is
-            # waiting on the work).
+            # The level follows the sessions done, the day follows the
+            # body: a green morning alone raises nothing, a red one only
+            # makes tonight lighter. A night the person calls bad holds.
+            bad_night = wellness.get("sleep_felt") == "bad"
+            up = down = gate = None
+            if not restart:
+                down = too_hard(conn, user_id, session_type, date, before)
+                up = steady_progress(conn, user_id, session_type, date, before)
+                gate = progression_gate(conn, user_id, session_type, date)
+            step = (-1 if down else 1 if up and not gate and not bad_night else 0)
             deload = apply_deload_guardrail(
-                conn, user_id, session_type,
-                "yellow" if gate else effective, date, tsb=tsb,
+                conn, user_id, session_type, status, date, tsb=tsb, step=step,
             )
             level = deload["level"]
             reason = level_reason(
                 before, level, status, gate, deload,
-                _all_votes(wellness, baseline, feedback, extra), steady,
+                _all_votes(wellness, baseline, feedback, extra),
+                down or up,
+                sessions_at_level(conn, user_id, session_type, date, before),
+                bad_night,
             )
             if restart:
                 reason = f"{restart} : niveau {before + 1} -> {level}"
@@ -2390,6 +2468,7 @@ def plan_day(
             )
             _record_level_decision(conn, user_id, session_type, date, {
                 "level": level, "reason": reason,
+                "light": bool(deload.get("light")),
                 "deload_triggered": bool(deload.get("deload_triggered")),
                 "trigger": deload.get("trigger")})
         else:
@@ -2537,11 +2616,13 @@ if __name__ == "__main__":
         conn.execute("DELETE FROM level_days")
         return _plan_day_once(conn, *args, **kwargs)
 
-    assert adjust_level(0, "red") == 0
-    assert adjust_level(10, "green") == 10
-    assert adjust_level(3, "yellow") == 3
-    assert adjust_level(3, "green") == 4
-    assert adjust_level(3, "red") == 2
+    # A lighter day: one tour less (never under two), or a shorter and
+    # flatter walk; the moves and the amounts stay.
+    assert lighten({"kb_x_sec": 20, "rounds": 5, "tours": 5, "duration_min": 25}) == {
+        "kb_x_sec": 20, "rounds": 4, "tours": 4, "duration_min": 20}
+    assert lighten({"squats": 9, "rounds": 2, "duration_min": 14})["rounds"] == 2
+    assert lighten({"speed_kmh": 6, "incline_pct": 12, "duration_min": 40}) == {
+        "speed_kmh": 6, "incline_pct": 9, "duration_min": 30}
 
     assert compute_status({}, None) == "yellow"
     # Battery and stress are supporting signals: half a yellow each, so
@@ -2609,7 +2690,7 @@ if __name__ == "__main__":
          "recent_avg_rpe": 4.0}, None,
     ) == "yellow"
     # Two "too hard" in a row is strong: red on its own.
-    assert compute_status({"sleep_score": 90}, None, ["hard", "hard"]) == "red"
+    assert compute_status({"sleep_score": 90}, None, ["hard", "hard"]) != "red"
 
     # HRV / training readiness: Garmin-API-only votes, no HC equivalent.
     assert compute_status({"hrv_status": "BALANCED"}, None) == "green"
@@ -2649,29 +2730,42 @@ if __name__ == "__main__":
     assert lower_body_values(8)["rounds"] == 5
     # Double progression from the ladders: the top level is the top of
     # the hardest rung's range, and each slot names its variant.
-    # The kettlebell intervals. Circuit B (six moves): 5 tours of 20 s
-    # at level 0, the work time rises inside a band, then a tour is
-    # added and it resets.
+    # The kettlebell intervals. Circuit B (six moves, the one-arm curl
+    # counting for two): 5 tours of 20 s at level 0, the work time rises
+    # inside a band, then a tour is added.
     only_b = {"kettlebell_circuits": "B"}
     kb_b = kettlebell_values(0, equipment=only_b)
-    assert kb_b["tours"] == 5 and kb_b["kb_hammer_curl_sec"] == 20, kb_b
-    assert kb_b["duration_min"] == 18, kb_b  # 3 warm-up + 5 x 6 x 30 s
-    assert all(kettlebell_values(lv, equipment=only_b)["tours"] >= 5
-               for lv in range(11))
-    assert kettlebell_values(3, equipment=only_b)["kb_hammer_curl_sec"] == 30
+    assert kb_b["tours"] == 5 and kb_b["kb_pullover_sec"] == 20, kb_b
+    assert kb_b["kb_hammer_curl_sec"] == 40, kb_b  # 20 s per arm
+    assert kb_b["duration_min"] == 20, kb_b  # 3 + 5 x (7 x 20 + 6 x 10) s
+    assert kettlebell_values(3, equipment=only_b)["kb_pullover_sec"] == 30
     assert kettlebell_values(4, equipment=only_b)["tours"] == 6
-    assert kettlebell_values(4, equipment=only_b)["kb_hammer_curl_sec"] == 20
-    # Circuit A (ten moves) does fewer tours for the same efforts:
-    # 3 x 10 at level 0, as long as 5 x 6.
+    assert kettlebell_values(4, equipment=only_b)["kb_pullover_sec"] == 25
+    # Circuit A (nine moves, eleven efforts) does fewer tours.
     kb0 = kettlebell_values(0)
     assert kb0["tours"] == 3 and kb0["kb_curl_sec"] == 20, kb0
-    assert kb0["duration_min"] == 18, kb0  # 3 warm-up + 3 x 10 x 30 s
-    assert kb0["rest_sec"] == 10 and len(kb0["variants"]) == 10, kb0
-    # The waist pass both ways, and full how-to cues.
-    assert {"kb_around_world_sec", "kb_around_world_rev_sec"} <= set(kb0)
+    assert kb0["duration_min"] == 18, kb0  # 3 + 3 x (11 x 20 + 9 x 10) s
+    assert kb0["rest_sec"] == 10 and len(kb0["variants"]) == 9, kb0
+    # A full work time for each arm and each leg; one waist tour.
+    for slot in ("kb_row_sec", "kb_deadlift_sec"):
+        assert kb0[slot] == 40 and kb0["variants"][slot]["sides"], kb0
+    assert "sides" not in kb0["variants"]["kb_curl_sec"]
+    assert "kb_around_world_rev_sec" not in kb0
+    # Every band brings harder versions of the moves, and never much
+    # less work than the level before (it used to lose 11 to 17 %).
+    def _kb_work(lv, equipment=None):
+        v = kettlebell_values(lv, equipment=equipment)
+        return v["tours"] * sum(v[k] for k in v if k in exercise_library.LADDERS)
+    for kit in (None, only_b):
+        for lv in range(LEVEL_MAX):
+            assert _kb_work(lv + 1, kit) >= 0.95 * _kb_work(lv, kit), (kit, lv)
+    harder = [{s_: v["key"] for s_, v in kettlebell_values(lv)["variants"].items()}
+              for lv in (3, 4, 8)]
+    for a_, b_ in zip(harder, harder[1:]):
+        assert sum(a_[s_] != b_[s_] for s_ in a_) == 7, (a_, b_)
     assert "pas un étirement" in kb0["variants"]["kb_triceps_ext_sec"]["cue"]
     # One more tour per band, whatever the circuit size.
-    assert [kettlebell_values(lv)["tours"] for lv in (0, 4, 7)] == [3, 4, 5]
+    assert [kettlebell_values(lv)["tours"] for lv in (0, 4, 8)] == [3, 4, 5]
     assert kb0["variants"]["kb_squeeze_press_sec"]["name"] == "squeeze press au sol"
     # A covers everything B works, plus the back and the hinge: it can
     # be the only circuit, and stand in for the upper-body day.
@@ -2686,9 +2780,9 @@ if __name__ == "__main__":
     # level up is never less work: the cap shortens the work time
     # before it drops a tour (it used to fall from 7 tours to 5).
     for kb_equipment, top_tours in ((only_b, 7), ({}, 5)):  # B: 6 moves, A: 10
-        top = [kettlebell_values(lv, equipment=kb_equipment) for lv in range(7, 11)]
+        top = [kettlebell_values(lv, equipment=kb_equipment) for lv in range(8, 11)]
         assert all(v["tours"] == top_tours for v in top), [v["tours"] for v in top]
-        slot = "kb_curl_sec" if not kb_equipment else "kb_hammer_curl_sec"
+        slot = "kb_curl_sec" if not kb_equipment else "kb_pullover_sec"
         work = [v[slot] for v in top]
         assert work == sorted(work), work
     for lv in range(11):
@@ -2697,6 +2791,7 @@ if __name__ == "__main__":
     kb_text = format_description_fr("kettlebell", 0, kb0, "green")
     assert "3 tours, 20 s d'effort / 10 s de repos" in kb_text, kb_text
     assert "goblet squat 20s" in kb_text and "rest_sec" not in kb_text
+    assert "rowing, 1 bras 20s/cote" in kb_text, kb_text
     assert calisthenics_values(10)["squats"] == 20
     assert calisthenics_values(10)["variants"]["squats"]["name"] in (
         "squat pause 2 s", "squat saute",
@@ -2895,6 +2990,26 @@ if __name__ == "__main__":
     HEALTHY = {"suspected": False, "distressed_days": 0, "signals": []}
     D = "2026-10-05"  # a Monday: treadmill
 
+    def _worked(conn_, uid_, level_, *ratings, kind="treadmill",
+                days=("2026-10-02", "2026-09-30", "2026-09-28")):
+        """Sessions of ``kind`` planned at ``level_``, set as the current
+        level, and done: one per rating, newest first (None: unrated)."""
+        set_level(conn_, uid_, kind, level_)
+        for day_, rating_ in zip(days, ratings):
+            conn_.execute(
+                "INSERT INTO coach_log (user_id, created_at, local_date, status, "
+                "session_type, level, message, tier) VALUES (?, 'x', ?, 'green', "
+                "?, ?, 'm', 'train')", (uid_, day_, kind, level_))
+            conn_.execute(
+                "INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, "
+                "local_date, exercise_type) VALUES (?, ?, ?, ?, ?, 79)",
+                (f"wk-{day_}", uid_, f"{day_}T18:00:00+00:00",
+                 f"{day_}T18:30:00+00:00", day_))
+            if rating_:
+                conn_.execute("INSERT INTO session_feedback VALUES (?, ?, ?, ?, 'x')",
+                              (uid_, day_, kind, rating_))
+        conn_.commit()
+
     # THE REPORTED CASE. Level 0, a red morning: the old flow could only
     # hand back the level-0 session -- 5.5 km/h at 12% incline -- again
     # and again. It becomes a walk -- an active, uphill one: no illness
@@ -2937,8 +3052,7 @@ if __name__ == "__main__":
     later = plan_day(pc, pu, "2026-10-12", _template(pc, pu, 0), RED, HEALTHY)
     assert later["tier"] == TIER_RECOVERY, later
 
-    # A second red day in a row with room left trains, lighter: the
-    # level drops again rather than the session being cancelled.
+    # A second red day in a row trains, lighter, at the same level.
     pc, pu = _fresh()
     set_level(pc, pu, "treadmill", 4)
     pc.execute(
@@ -2947,37 +3061,84 @@ if __name__ == "__main__":
         "'red', 'treadmill', 4, 'm', 'train')", (pu,))
     pc.commit()
     second_red = plan_day(pc, pu, D, _template(pc, pu, 0), RED, HEALTHY)
-    assert second_red["tier"] == TIER_TRAIN and second_red["level"] == 3, second_red
+    assert second_red["tier"] == TIER_TRAIN and second_red["level"] == 4, second_red
 
-    # A red day with room left to lighten still just lightens...
+    # A red day makes the session lighter, for that day only: the level
+    # stays, even with everything ready for the next one.
     pc, pu = _fresh()
-    set_level(pc, pu, "treadmill", 3)
+    _worked(pc, pu, 3, None, "right")
     plan = plan_day(pc, pu, D, _template(pc, pu, 0), RED, HEALTHY)
-    assert plan["tier"] == TIER_TRAIN and plan["level"] == 2, plan
-    assert plan["description"].startswith("Niveau 2"), plan
-    # ...a green one progresses...
+    full = session_values("treadmill", 3, session_cap_min(pc, pu), D)
+    assert plan["tier"] == TIER_TRAIN and plan["level"] == 3, plan
+    assert get_level(pc, pu, "treadmill") == 3
+    assert plan["values"]["duration_min"] < full["duration_min"], plan
+    assert plan["values"]["incline_pct"] < full["incline_pct"], plan
+    assert "seance allegee, niveau garde a 3" in plan["level_reason"], plan
+    assert progress_hint(pc, pu, "treadmill", D, 3) is None  # does not count
+    # The full session after all ("faire quand meme").
+    pc.execute("INSERT INTO day_overrides VALUES (?, ?, 'treadmill', 3, 'x')", (pu, D))
+    assert user_session_values(pc, pu, "treadmill", 3, D) == user_session_values(
+        pc, pu, "treadmill", 3, "2026-10-12")
+    pc.execute("DELETE FROM day_overrides")
+    # Lighter, done: neither counted nor held against the two before, so
+    # the next ordinary morning goes up.
+    pc.execute(
+        "INSERT INTO coach_log (user_id, created_at, local_date, status, "
+        "session_type, level, message, tier) VALUES (?, 'x', ?, 'red', "
+        "'treadmill', 3, 'm', 'train')", (pu, D))
+    pc.execute(
+        "INSERT INTO exercise_sessions (uuid, user_id, start_utc, end_utc, "
+        "local_date, exercise_type) VALUES ('light', ?, ?, ?, ?, 79)",
+        (pu, D + "T18:00:00+00:00", D + "T18:25:00+00:00", D))
+    pc.commit()
+    assert sessions_at_level(pc, pu, "treadmill", "2026-10-07", 3) == [None, "right"]
+    assert _plan_day_once(pc, pu, "2026-10-07", _template(pc, pu, 2) | {
+        "session_type": "treadmill"}, GREEN, HEALTHY)["level"] == 4
+    # A green morning alone raises nothing: one session done, one to go.
     pc, pu = _fresh()
-    set_level(pc, pu, "treadmill", 3)
+    _worked(pc, pu, 3, None)
+    plan = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
+    assert plan["status"] == "green" and plan["level"] == 3, plan
+    assert "encore 1 seance reussie" in plan["level_reason"], plan
+    assert "reussie, la prochaine" in progress_hint(pc, pu, "treadmill", D, 3)
+    # Two done: up, and the reason says so.
+    pc, pu = _fresh()
+    _worked(pc, pu, 3, None, None)
     plan = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     assert plan["tier"] == TIER_TRAIN and plan["level"] == 4, plan
-    # Explainable progression: the reason names the deciding signal.
-    assert "jour vert" in plan["level_reason"], plan
-    assert "3 -> 4" in plan["level_reason"], plan
+    assert plan["level_reason"] == (
+        "2 seances faites a ce niveau sans difficulte : niveau 3 -> 4"), plan
+    # The same session done on a day it was not planned counts too, and
+    # one of before the level was reached does not.
+    pc, pu = _fresh()
+    _worked(pc, pu, 3, None)
+    import done_sessions
+    for day_ in ("2026-10-03", "2026-10-01"):
+        done_sessions.declare(pc, pu, day_, "treadmill", today="2026-10-04")
+    assert len(sessions_at_level(pc, pu, "treadmill", D, 3)) == 2
+    done_sessions.clear(pc, pu, "2026-10-03")
+    assert len(sessions_at_level(pc, pu, "treadmill", D, 3)) == 1
+    # Too hard twice in a row: one level down, on any morning; once.
+    pc, pu = _fresh()
+    _worked(pc, pu, 3, "hard", "hard")
+    plan = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
+    assert plan["level"] == 2 and "trop dures : niveau 3 -> 2" in plan["level_reason"], plan
+    assert too_hard(pc, pu, "treadmill", "2026-10-07", 2) is None
+    # A "too easy" given at an earlier level raises once, not each time.
+    pc, pu = _fresh()
+    _worked(pc, pu, 3, "easy")
+    assert plan_day(pc, pu, D, _template(pc, pu, 0), {}, HEALTHY)["level"] == 4
+    assert steady_progress(pc, pu, "treadmill", "2026-10-07", 4) is None
     # Only on work done and handled: last session too hard -> held.
     pc, pu = _fresh()
-    set_level(pc, pu, "treadmill", 3)
-    pc.execute(
-        "INSERT INTO session_feedback (user_id, local_date, session_type, "
-        "rating, created_at) VALUES (?, '2026-10-02', 'treadmill', 'hard', "
-        "'x')", (pu,))
-    pc.commit()
+    _worked(pc, pu, 3, "hard", None, None)
     held = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     assert held["status"] == "green" and held["level"] == 3, held
     assert "trop dure" in held["level_reason"], held
     # Decided once a day: the morning run again (or a planning changed
     # and changed back) gives the same level, not one more step.
     pc, pu = _fresh()
-    set_level(pc, pu, "treadmill", 3)
+    _worked(pc, pu, 3, None, None)
     first = _plan_day_once(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     again = _plan_day_once(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     assert first["level"] == again["level"] == 4, (first, again)
@@ -2992,17 +3153,18 @@ if __name__ == "__main__":
     for _ in range(3):
         _plan_day_once(pc, pu, D, _template(pc, pu, 0), RED, HEALTHY)
     assert get_red_streak(pc, pu, "treadmill") == 1
-    assert get_level(pc, pu, "treadmill") == 2
+    assert get_level(pc, pu, "treadmill") == 3
     # The next day decides afresh.
     nxt = (dt.date.fromisoformat(D) + dt.timedelta(days=1)).isoformat()
     assert _level_decided(pc, pu, "treadmill", nxt) is None
     # ...and a skipped last session of the type holds it too.
     pc, pu = _fresh()
     set_level(pc, pu, "treadmill", 3)
-    pc.execute(
+    pc.executemany(
         "INSERT INTO coach_log (user_id, created_at, local_date, status, "
-        "session_type, level, message, tier) VALUES (?, 'x', '2026-10-02', "
-        "'green', 'treadmill', 3, 'm', 'train')", (pu,))
+        "session_type, level, message, tier) VALUES (?, 'x', ?, "
+        "'green', 'treadmill', 3, 'm', 'train')",
+        [(pu, "2026-09-22"), (pu, "2026-09-24"), (pu, "2026-10-02")])
     pc.commit()
     # Nobody who never records a workout is held by this rule...
     untracked = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
@@ -3014,6 +3176,8 @@ if __name__ == "__main__":
         "local_date, exercise_type) VALUES ('w0', ?, "
         "'2026-09-30T18:00:00+00:00', '2026-09-30T18:30:00+00:00', "
         "'2026-09-30', 79)", (pu,))
+    pc.executemany("INSERT INTO session_feedback VALUES (?, ?, 'treadmill', "
+                   "'right', 'x')", [(pu, "2026-09-22"), (pu, "2026-09-24")])
     pc.commit()
     skipped = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     assert skipped["level"] == 3, skipped
@@ -3035,7 +3199,8 @@ if __name__ == "__main__":
     set_level(pc, pu, "treadmill", 3)
     rated = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     assert rated["level"] == 4, rated
-    pc.execute("DELETE FROM session_feedback WHERE user_id = ?", (pu,))
+    pc.execute("DELETE FROM session_feedback WHERE user_id = ? AND "
+               "local_date = '2026-10-02'", (pu,))
     pc.commit()
     # Done (an exercise session that day) -> it progresses again.
     pc.execute(
@@ -3047,8 +3212,8 @@ if __name__ == "__main__":
     set_level(pc, pu, "treadmill", 3)
     done = plan_day(pc, pu, D, _template(pc, pu, 0), GREEN, HEALTHY)
     assert done["level"] == 4, done
-    # Tired legs from a long hike yesterday hold a leg day (yellow),
-    # with the muscles and the cause in the reason; no red.
+    # Tired legs from a long hike yesterday make a leg day yellow, with
+    # the muscles and the cause named; no red.
     pc, pu = _fresh()
     set_level(pc, pu, "lower_body", 5)
     pc.execute(
@@ -3062,7 +3227,6 @@ if __name__ == "__main__":
     assert legs["status"] == "yellow" and legs["level"] == 5, legs
     assert "quadriceps" in legs["tired_muscles"], legs
     assert "randonnee" in legs["tired_muscles"], legs
-    assert "fatigue musculaire" in legs["level_reason"], legs
     assert session_payload(legs, _template(pc, pu, 1))["tired_muscles"]
     # The same hike does not touch an upper-body day.
     arms = plan_day(pc, pu, "2026-10-08", _template(pc, pu, 3), GREEN,
@@ -3071,7 +3235,7 @@ if __name__ == "__main__":
 
     # The reported case: upper body done yesterday on a red day, red
     # again today. It used to cancel today's session for a flat walk;
-    # it now trains, one level lighter.
+    # it now trains, lighter.
     pc, pu = _fresh()
     set_level(pc, pu, "treadmill", 3)
     pc.execute(
@@ -3080,10 +3244,10 @@ if __name__ == "__main__":
         "'2026-10-04', 'red', 'upper_body', 3, 'm')", (pu,))
     pc.commit()
     plan = plan_day(pc, pu, D, _template(pc, pu, 0), RED, HEALTHY)
-    assert plan["tier"] == TIER_TRAIN and plan["level"] == 2, plan
+    assert plan["tier"] == TIER_TRAIN and plan["level"] == 3, plan
 
-    # Declared illness: no session, EVERY type cut, and the level
-    # system untouched -- no red counted for a session not happening.
+    # Declared illness: no session, a lighter week for EVERY type, and
+    # the levels untouched -- no red counted for a session not happening.
     pc, pu = _fresh()
     for st in SESSION_LABEL_FR:
         set_level(pc, pu, st, 6)
@@ -3095,21 +3259,23 @@ if __name__ == "__main__":
     assert "tu es declare malade" in plan["description"], plan
     assert set(plan["illness_deload"]) == set(SESSION_LABEL_FR), plan
     for st in SESSION_LABEL_FR:
-        assert get_level(pc, pu, st) == 4, st  # one cut of 2, not two
-    assert get_red_streak(pc, pu, "treadmill") == 0  # reset by the cut...
+        assert get_level(pc, pu, st) == 6, st
+        assert get_deload_until(pc, pu, st) == "2026-10-12", st
+    assert get_red_streak(pc, pu, "treadmill") == 0  # started afresh...
     rest_payload = session_payload(plan, _template(pc, pu, 0))
     assert rest_payload["type"] == "rest", rest_payload
     assert rest_payload["scheduled_title"] == _template(pc, pu, 0)["title"]
-    # ...and a second sick morning cuts nothing further.
+    # ...and a second sick morning opens nothing new.
     plan2 = plan_day(
         pc, pu, "2026-10-06", _template(pc, pu, 1), RED, HEALTHY,
     )
     assert plan2["tier"] == TIER_REST and plan2["illness_deload"] == {}
     for st in SESSION_LABEL_FR:
-        assert get_level(pc, pu, st) == 4, st
+        assert get_level(pc, pu, st) == 6, st
+        assert get_deload_until(pc, pu, st) == "2026-10-12", st
 
     # Coming back: the first day after a rest is a walk, the next
-    # trains again -- at the reduced level, held through the deload.
+    # trains again -- lighter, at its own level, held through the week.
     pc.execute(
         "INSERT INTO coach_log (user_id, created_at, local_date, status, "
         "session_type, level, message, tier) VALUES (?, "
@@ -3120,7 +3286,7 @@ if __name__ == "__main__":
     back = plan_day(pc, pu, "2026-10-08", _template(pc, pu, 3), GREEN, HEALTHY)
     assert back["tier"] == TIER_RECOVERY, back
     assert "reprise douce" in back["tier_reasons"][0], back
-    assert get_level(pc, pu, "upper_body") == 4  # neither cut nor raised
+    assert get_level(pc, pu, "upper_body") == 6  # neither cut nor raised
     pc.execute(
         "INSERT INTO coach_log (user_id, created_at, local_date, status, "
         "session_type, level, message, tier) VALUES (?, "
@@ -3128,7 +3294,8 @@ if __name__ == "__main__":
         "'m', 'recovery')", (pu,))
     pc.commit()
     train = plan_day(pc, pu, "2026-10-09", _template(pc, pu, 4), GREEN, HEALTHY)
-    assert train["tier"] == TIER_TRAIN and train["level"] == 4, train
+    assert train["tier"] == TIER_TRAIN and train["level"] == 6, train
+    assert is_light(pc, pu, train["session_type"], "2026-10-09")
     assert train["in_deload"] is True, train
 
     # The sensors' own reading rests the day too, and an off-system day
@@ -3417,13 +3584,13 @@ if __name__ == "__main__":
     assert "4.5 km/h" in walk_text and "inclinaison 0%" in walk_text, walk_text
     assert "Muscu bas du corps" in walk_text, walk_text
 
-    # apply_illness_deload cuts every known type in one pass...
+    # apply_illness_deload opens a lighter week for every type at once...
     for session_type in SESSION_LABEL_FR:
         set_level(conn, uid, session_type, 6)
     illness_cut = apply_illness_deload(conn, uid, "2026-07-21")
     assert set(illness_cut) == set(SESSION_LABEL_FR), illness_cut
     for session_type in SESSION_LABEL_FR:
-        assert get_level(conn, uid, session_type) == 4, session_type  # 6-2
+        assert get_level(conn, uid, session_type) == 6, session_type  # kept
         assert illness_cut[session_type]["trigger"] == "illness"
     assert conn.execute(
         "SELECT COUNT(*) AS n FROM deload_events WHERE user_id = ? AND "
@@ -3431,31 +3598,36 @@ if __name__ == "__main__":
     ).fetchone()["n"] == len(SESSION_LABEL_FR)
 
     # ...and is idempotent: calling it again the next morning, still
-    # inside the same 7-day window, cuts nothing further.
+    # inside the same 7-day window, opens nothing new.
     again_cut = apply_illness_deload(conn, uid, "2026-07-22")
     assert again_cut == {}, again_cut
     for session_type in SESSION_LABEL_FR:
-        assert get_level(conn, uid, session_type) == 4, session_type
+        assert get_level(conn, uid, session_type) == 6, session_type
+        assert get_deload_until(conn, uid, session_type) == "2026-07-28"
+    # Still ill at the end of it: a few lighter days are always ahead.
+    apply_illness_deload(conn, uid, "2026-07-27")
+    assert get_deload_until(conn, uid, "treadmill") == "2026-07-30"
 
     # A type that had ALREADY deloaded for its own red streak, before
-    # illness_watch ever fired, is left alone rather than cut twice.
+    # illness_watch ever fired, keeps its own window.
     set_level(conn, uid, "treadmill", 6)
     set_deload_until(conn, uid, "treadmill", "2026-08-01")
     partial_cut = apply_illness_deload(conn, uid, "2026-07-25")
     assert "treadmill" not in partial_cut, partial_cut
     assert get_level(conn, uid, "treadmill") == 6  # untouched
 
-    # Deload guardrail: 3 reds in a row triggers a forced cut + window,
-    # not just the normal -1/day.
+    # Deload guardrail: a red day is lighter, 3 in a row open a lighter
+    # week; the level never moves for it.
     set_level(conn, uid, "lower_body", 6)
     d0, d1, d2 = "2026-08-01", "2026-08-03", "2026-08-05"
-    r1 = apply_deload_guardrail(conn, uid, "lower_body", "red", d0)
-    assert r1 == {"level": 5, "in_deload": False, "deload_triggered": False}
-    r2 = apply_deload_guardrail(conn, uid, "lower_body", "red", d1)
-    assert r2 == {"level": 4, "in_deload": False, "deload_triggered": False}
+    for day in (d0, d1):
+        assert apply_deload_guardrail(
+            conn, uid, "lower_body", "red", day, step=1) == {
+                "level": 6, "in_deload": False, "deload_triggered": False,
+                "light": True}
     r3 = apply_deload_guardrail(conn, uid, "lower_body", "red", d2)
-    assert r3["deload_triggered"] is True
-    assert r3["level"] == 2  # 4 - DELOAD_LEVEL_CUT(2)
+    assert r3["deload_triggered"] is True and r3["light"] is True
+    assert r3["level"] == 6
     assert r3["trigger"] == "red_streak"
     assert get_red_streak(conn, uid, "lower_body") == 0
     deload_until = get_deload_until(conn, uid, "lower_body")
@@ -3467,13 +3639,14 @@ if __name__ == "__main__":
         "session_type = 'lower_body' AND trigger = 'red_streak'", (uid,),
     ).fetchone()["n"] == 1
 
-    # A green day mid-window doesn't bump the level -- deload holds.
+    # A step earned mid-window waits for its end.
     held = apply_deload_guardrail(
         conn, uid, "lower_body", "green", (
             dt.date.fromisoformat(d2) + dt.timedelta(days=2)
-        ).isoformat(),
+        ).isoformat(), step=1,
     )
-    assert held == {"level": 2, "in_deload": True, "deload_triggered": False}
+    assert held == {"level": 6, "in_deload": True, "deload_triggered": False,
+                    "light": True}
 
     # Once the window passes, normal adjustment resumes.
     after = apply_deload_guardrail(
@@ -3483,7 +3656,7 @@ if __name__ == "__main__":
         dt.date.fromisoformat(deload_until) + dt.timedelta(days=1)
     ).isoformat()
     after2 = apply_deload_guardrail(
-        conn, uid, "lower_body", "green", resumed_date,
+        conn, uid, "lower_body", "green", resumed_date, step=1,
     )
     assert after2["in_deload"] is False
     assert after2["level"] == after["level"] + 1
@@ -3503,20 +3676,20 @@ if __name__ == "__main__":
     )
     assert tsb_r["deload_triggered"] is True
     assert tsb_r["trigger"] == "tsb"
-    assert tsb_r["level"] == 4  # 6 - DELOAD_LEVEL_CUT(2)
+    assert tsb_r["level"] == 6
     assert conn.execute(
         "SELECT trigger FROM deload_events WHERE user_id = ? AND "
         "session_type = 'calisthenics' AND triggered_at = ?",
         (uid, tsb_day),
     ).fetchone()["trigger"] == "tsb"
-    # Already in deload -> a second critical reading doesn't re-cut.
+    # Already in deload -> a second critical reading opens nothing more.
     again = apply_deload_guardrail(
         conn, uid, "calisthenics", "yellow",
         (dt.date.fromisoformat(tsb_day) + dt.timedelta(days=1)).isoformat(),
         tsb=TSB_DELOAD_THRESHOLD - 1,
     )
     assert again["deload_triggered"] is False
-    assert again["level"] == 4
+    assert again["level"] == 6
 
     # Rating: yesterday's unrated session is asked before today's, and
     # today's only once it can have happened.
@@ -3584,10 +3757,10 @@ if __name__ == "__main__":
               for m, w in exercise_library.LADDERS[slot]["muscles"].items()
               if w >= 0.8}
     assert {"chest", "triceps", "biceps", "abs"} <= worked, worked
-    # Same number of efforts per session whichever the circuit.
-    efforts = {v["tours"] * sum(k.startswith("kb_") for k in v)
-               for v in (friday, saturday)}
-    assert max(efforts) - min(efforts) <= 3, efforts
+    # About the same work per session whichever the circuit.
+    efforts = [v["tours"] * sum(v[k] for k in v if k.startswith("kb_"))
+               for v in (friday, saturday)]
+    assert max(efforts) <= 1.1 * min(efforts), efforts
     b_text = format_description_fr("kettlebell", 3, circuit_b, "green")
     assert "developpe couche au sol" in b_text and "rotation russe" in b_text, b_text
 

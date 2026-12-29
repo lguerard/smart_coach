@@ -208,8 +208,10 @@ def apply_offsets(
     out = {**values, "variants": dict(values["variants"])}
     for slot, step in steps.items():
         if session_type == "kettlebell":
+            sides = 2 if values["variants"][slot].get("sides") else 1
             low, high = INTERVAL_RANGE
-            work = max(low, min(high, values[slot] + step * INTERVAL_STEP_SEC))
+            work = sides * max(low, min(
+                high, values[slot] // sides + step * INTERVAL_STEP_SEC))
             out["duration_min"] = out["duration_min"] + (
                 (values.get("rounds") or 1) * (work - values[slot]) / 60)
             out[slot] = work
@@ -262,16 +264,17 @@ def apply_tastes(
                if scores.get(v.get("key"), 0) <= AVOID_SCORE]
     if not avoided:
         return values
-    out = dict(variants)
     for slot in avoided:
+        out = values["variants"]
         used = {v.get("key") for v in out.values()}
         key = _replacement(slot, out[slot]["key"], scores, used, equipment)
         chosen = key and exercise_library.variant_by_key(slot, key, equipment)
         if chosen:
             chosen = {k: v for k, v in chosen.items() if k != "swapped"}
-            out[slot] = {**{k: v for k, v in out[slot].items() if k in ("per", "range")},
-                         **chosen, "instead_of": out[slot]["name"]}
-    return {**values, "variants": out}
+            values = exercise_library.put_move(values, slot, {
+                **{k: v for k, v in out[slot].items() if k in ("per", "range")},
+                **chosen, "instead_of": out[slot]["name"]})
+    return values
 
 
 def learned(conn: sqlite3.Connection, user_id: int, session_type: str) -> dict:

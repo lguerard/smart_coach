@@ -110,9 +110,8 @@ def filter_session_for_injuries(
         return values
     import exercise_library
 
-    variants = dict(values["variants"])
-    changed = False
-    for slot, variant in list(variants.items()):
+    changed = values
+    for slot, variant in list(values["variants"].items()):
         mus = variant.get("muscles") or {}
         hitting = [m for m, w in mus.items() if m in injured_set and w >= _AVOID_WEIGHT]
         if not hitting:
@@ -128,17 +127,15 @@ def filter_session_for_injuries(
                     break
         if replacement is not None:
             replacement["injury_swapped_from"] = variant.get("name", "")
-            variants[slot] = replacement
-            changed = True
+            if exercise_library.is_one_sided(slot, replacement["key"]):
+                replacement["sides"] = True
+            changed = exercise_library.put_move(changed, slot, replacement)
         else:
             flagged = dict(variant)
             flagged["injury_warning"] = True
             flagged["injury_muscles"] = hitting
-            variants[slot] = flagged
-            changed = True
-    if not changed:
-        return values
-    return {**values, "variants": variants}
+            changed = exercise_library.put_move(changed, slot, flagged)
+    return changed
 
 
 # --- Travel / Vacations -----------------------------------------------------

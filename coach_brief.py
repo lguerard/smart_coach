@@ -274,7 +274,8 @@ def session_brief(payload: dict) -> dict:
         brief["values"] = {k: v for k, v in values.items()
                            if k in ("rounds", "duration_min", "rest_sec")}
         brief["moves"] = [
-            f"{info['name']} {values[slot]}"
+            f"{info['name']}{', par côté' if info.get('sides') else ''} "
+            f"{values[slot] // (2 if info.get('sides') else 1)}"
             f"{'s' if slot.endswith('_sec') else ''}"
             f"{'/jambe' if slot.endswith('_per_leg') else ''}"
             for slot, info in variants.items() if slot in values

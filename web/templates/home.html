@@ -446,9 +446,9 @@
         <span class="chip-{{ entry.status }} text-xs font-semibold px-3 py-1 rounded-full has-pop" tabindex="0">
           <span class="live-dot"></span>{{ status_label_fr[entry.status] }}
           <span class="pop" role="tooltip" style="left: auto; right: 0; transform: none;">
-            {% if entry.status == 'green' %}<strong>Vert</strong> : tout va bien, la séance peut monter d'un cran.
-            {% elif entry.status == 'yellow' %}<strong>Jaune</strong> : un signal est moyen, la séance reste au même niveau.
-            {% else %}<strong>Rouge</strong> : un signal alarme, repos ou marche à la place.{% endif %}
+            {% if entry.status == 'green' %}<strong>Vert</strong> : tout va bien, la séance se fait en entier.
+            {% elif entry.status == 'yellow' %}<strong>Jaune</strong> : un signal est moyen, la séance se fait quand même en entier.
+            {% else %}<strong>Rouge</strong> : un signal alarme, séance allégée, marche ou repos. Le niveau ne baisse pas.{% endif %}
             {% if status_signals %}<br>Signaux : {% for sig in status_signals %}{{ sig.label | lower }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
           </span>
         </span>
@@ -528,7 +528,7 @@
       {% elif anyway_offer %}
       <div class="mt-3 p-3.5 rounded-2xl text-sm" style="background: var(--well);">
         <p style="color: var(--text-secondary);">
-          {% if anyway_offer.kind == 'lighter' %}Le coach a allégé la séance (niveau {{ anyway_offer.coach_level }} au lieu de {{ anyway_offer.level }}).
+          {% if anyway_offer.kind == 'lighter' %}Le coach a allégé la séance{% if anyway_offer.coach_level != anyway_offer.level %} (niveau {{ anyway_offer.coach_level }} au lieu de {{ anyway_offer.level }}){% endif %}.
           {% else %}Le coach conseille {{ 'du repos' if anyway_offer.kind == 'rest' else 'une marche' }} aujourd'hui.{% endif %}
           Tu te sens bien et tu veux faire ta séance normale quand même ?
         </p>
@@ -580,7 +580,7 @@
           <div class="min-w-0 flex-1">
             <div class="flex items-baseline justify-between gap-3">
               <span class="font-medium">{{ v.name }}</span>
-              <span class="num text-sm font-semibold shrink-0" style="color: var(--accent-text);">{{ values[slot] }}{{ ' s' if slot.endswith('_sec') }}</span>
+              <span class="num text-sm font-semibold shrink-0" style="color: var(--accent-text);">{% if v.sides %}2 × {{ values[slot] // 2 }} s{% else %}{{ values[slot] }}{{ ' s' if slot.endswith('_sec') }}{% endif %}</span>
             </div>
             <p class="text-xs" style="color: var(--text-secondary);">{{ v.cue }}</p>
             {% if v.range or v.next %}

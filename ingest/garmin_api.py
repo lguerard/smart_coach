@@ -1397,7 +1397,8 @@ def _treadmill_workout(
 
 
 def _circuit_steps(values: dict, start_order: int = 1) -> list[ExecutableStep]:
-    """One step per exercise in ``values`` (reps- or time-based).
+    """One step per exercise in ``values`` (reps- or time-based), two
+    for a timed one done one side after the other.
 
     Parameters:
         values (dict): A circuit session_values() output (lower_body/
@@ -1412,7 +1413,6 @@ def _circuit_steps(values: dict, start_order: int = 1) -> list[ExecutableStep]:
     for key, value in (
         (k, v) for k, v in values.items() if k not in _NON_STEP_KEYS
     ):
-        order = start_order - 1 + len(steps)
         is_time = key.endswith("_sec")
         # Garmin's end-condition type IDs (2 = time, 10 = reps) -- hardcoded
         # rather than read off garminconnect.workout.ConditionType, since
@@ -1440,22 +1440,28 @@ def _circuit_steps(values: dict, start_order: int = 1) -> list[ExecutableStep]:
             {"category": category, "exerciseName": exercise_name}
             if category else {}
         )
-        steps.append(ExecutableStep(
-            stepOrder=order + 1,
-            stepType={
-                "stepTypeId": StepType.INTERVAL,
-                "stepTypeKey": "interval", "displayOrder": 3,
-            },
-            endCondition=condition,
-            endConditionValue=float(value),
-            targetType={
-                "workoutTargetTypeId": TargetType.NO_TARGET,
-                "workoutTargetTypeKey": "no.target", "displayOrder": 1,
-            },
-            description=variant.get("name")
-            or _EXERCISE_LABEL_FR.get(key, key),
-            **extra,
-        ))
+        # One side after the other: two steps in a row, one per side, so
+        # the watch itself buzzes when it is time to change.
+        halves = [value]
+        if is_time and variant.get("sides"):
+            halves = [value - value // 2, value // 2]
+        for half in halves:
+            steps.append(ExecutableStep(
+                stepOrder=start_order + len(steps),
+                stepType={
+                    "stepTypeId": StepType.INTERVAL,
+                    "stepTypeKey": "interval", "displayOrder": 3,
+                },
+                endCondition=condition,
+                endConditionValue=float(half),
+                targetType={
+                    "workoutTargetTypeId": TargetType.NO_TARGET,
+                    "workoutTargetTypeKey": "no.target", "displayOrder": 1,
+                },
+                description=variant.get("name")
+                or _EXERCISE_LABEL_FR.get(key, key),
+                **extra,
+            ))
         if rest:
             # Interval sessions (20 s on / 10 s off): a timed rest step
             # after each move, so the watch runs the whole timer.
@@ -2453,7 +2459,12 @@ if __name__ == "__main__":
         "workoutSegments"][0]["workoutSteps"][0]
     assert kb_group["numberOfIterations"] == kb_values["tours"], kb_group
     kb_steps = kb_group["workoutSteps"]
-    assert len(kb_steps) == 20, len(kb_steps)  # 10 moves + 10 rests (circuit A)
+    # Circuit A: 9 moves + 9 rests, the row and the single-leg deadlift
+    # in two steps each, one per side with no rest between.
+    assert len(kb_steps) == 20, len(kb_steps)
+    rows = [n for n, s in enumerate(kb_steps) if s.get("category") == "ROW"]
+    assert len(rows) == 2 and rows[1] == rows[0] + 1, rows
+    assert sum(kb_steps[n]["endConditionValue"] for n in rows) == kb_values["kb_row_sec"]
     assert kb_steps[0]["endConditionValue"] == kb_values["kb_woodchop_sec"]
     assert kb_steps[1]["stepType"]["stepTypeKey"] == "rest"
     assert kb_steps[1]["endConditionValue"] == 10

@@ -359,8 +359,8 @@ def anyway_offer(
     conn: sqlite3.Connection, user_id: int, date: str,
 ) -> Optional[dict]:
     """The session the person may still do on a day the coach cancelled
-    (rest), replaced (a recovery walk) or lightened (a lower level than
-    last time), or None.
+    (rest), replaced (a recovery walk) or lightened (a red morning, a
+    lighter week, or a lower level than last time), or None.
 
     The coach's call stands -- it is not re-made or overridden -- but it
     is a recommendation: the person may feel fine and want the planned
@@ -382,6 +382,9 @@ def anyway_offer(
     if tier in (training.TIER_REST, training.TIER_RECOVERY):
         return {**base, "kind": tier,
                 "level": training.get_level(conn, user_id, session_type)}
+    if training.is_light(conn, user_id, session_type, date):
+        return {**base, "kind": "lighter", "level": entry["level"],
+                "coach_level": entry["level"]}
     last = conn.execute(
         "SELECT level FROM coach_log WHERE user_id = ? AND session_type = ? "
         "AND local_date < ? AND COALESCE(tier, 'train') = 'train' AND "
@@ -556,6 +559,16 @@ if __name__ == "__main__":
     lighter = anyway_offer(conn, uid, today)  # today's level is 5, last time 7
     assert lighter["kind"] == "lighter" and lighter["level"] == 7, lighter
     assert lighter["coach_level"] == 5, lighter
+    # A red morning: same level, lighter session -- the full one offered.
+    training._record_level_decision(conn, uid, "lower_body", "2026-10-18", {
+        "level": 7, "reason": "x", "light": True})
+    red_day = anyway_offer(conn, uid, "2026-10-18")
+    assert red_day["kind"] == "lighter" and red_day["level"] == 7, red_day
+    full = training.user_session_values(conn, uid, "lower_body", 7, "2026-10-25")
+    eased = training.user_session_values(conn, uid, "lower_body", 7, "2026-10-18")
+    assert eased["rounds"] == full["rounds"] - 1, (eased, full)
+    assert send_anyway(conn, uid, "2026-10-18")
+    assert target(conn, uid, "2026-10-18")["values"]["rounds"] == full["rounds"]
     set_today_level(conn, uid, "a", today, 7)
     assert anyway_offer(conn, uid, today) is None and send_anyway(conn, uid, today) is None
 

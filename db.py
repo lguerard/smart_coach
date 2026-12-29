@@ -1391,6 +1391,12 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute(
             "INSERT OR REPLACE INTO settings (user_id, key, value) VALUES "
             "(?, 'stretch_end_migrated', '1')", (user_id,))
+    # Kettlebell circuit A has one waist tour instead of two: a move
+    # someone had put in the second one's place takes the first's, unless
+    # that one is replaced too.
+    conn.execute(
+        "UPDATE OR IGNORE slot_swaps SET slot = 'kb_around_world_sec' "
+        "WHERE slot = 'kb_around_world_rev_sec'")
     # The session cap's default went from 30 to 40 minutes: an account
     # still on the old default follows it (once; a value chosen after
     # stays).

@@ -40,7 +40,8 @@ def snapshot(values: dict) -> dict:
     moves = [
         {"slot": slot, "name": info["name"], "amount": values[slot],
          "unit": "s" if slot.endswith("_sec") else "reps",
-         "per_leg": slot.endswith("_per_leg")}
+         "per_leg": slot.endswith("_per_leg"),
+         **({"sides": True} if info.get("sides") else {})}
         for slot, info in (values.get("variants") or {}).items()
         if slot in values
     ]
@@ -52,6 +53,12 @@ def snapshot(values: dict) -> dict:
     return {"rounds": values.get("rounds") or 1,
             "duration_min": values.get("duration_min"),
             "moves": moves, "after": after}
+
+
+def effort(move: dict) -> int:
+    """A snapshot move's amount as it is lived: per side for a timed
+    move done one side after the other."""
+    return move["amount"] // 2 if move.get("sides") else move["amount"]
 
 
 def totals(snap: dict) -> dict:

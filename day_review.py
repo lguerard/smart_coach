@@ -161,8 +161,8 @@ def since_last_session(
     if "moves" in now:
         changed("rounds", before.get("rounds"), now.get("rounds"))
         changed("duration_min", before.get("duration_min"), now.get("duration_min"))
-        timed = [m["amount"] for m in now["moves"] if m["unit"] == "s"]
-        timed_before = [m["amount"] for m in before.get("moves") or []
+        timed = [session_history.effort(m) for m in now["moves"] if m["unit"] == "s"]
+        timed_before = [session_history.effort(m) for m in before.get("moves") or []
                         if m["unit"] == "s"]
         if timed and timed_before and len(set(timed)) == 1 and len(set(timed_before)) == 1:
             changed("work_sec", timed_before[0], timed[0])

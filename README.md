@@ -21,9 +21,9 @@ just you, your numbers, and a plan.
   readiness, and recent training load. Three red days in a row force
   an easier week — the coach protects you from yourself.
 - **Adapts your workout.** Each session type (treadmill, lower body,
-  upper body, calisthenics) has its own level that rises and falls
-  with your readiness, so tonight's numbers always match today's
-  body — and get pushed straight to your watch as a workout.
+  upper body, calisthenics) has its own level that rises with the
+  sessions you actually complete, and a rough morning makes tonight
+  lighter without costing you that level — and the numbers get pushed straight to your watch as a workout.
 - **Talks like a coach.** Claude turns the numbers into a short,
   personal morning message, pushed to your phone and written into
   tonight's calendar event.

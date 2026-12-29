@@ -334,7 +334,9 @@ LADDERS = {
 # The "kettlebell" session (training.kettlebell_values), circuit A:
 # 20 s on / 10 s off intervals, one kettlebell, standing -- the home
 # workout the person chose -- then a squeeze press for the chest.
-# Each move is a time slot.
+# Each move is a time slot. Rungs (levels 0-3, 4-7, 8-10) step together
+# with the tours: with one light bell, a move gets harder by being held
+# or lowered slowly, not by going faster.
 # fmt: off
 KETTLEBELL_SESSION = {
     "kb_woodchop_sec": {
@@ -349,11 +351,14 @@ KETTLEBELL_SESSION = {
     "kb_around_world_sec": {
         "unit": "sec", "muscles": {"abs": 0.8, "shoulders": 0.6,
                                    "biceps": 0.3},
-        "rungs": [[_v("kb_around_world", "tour de taille (sens horaire)",
+        "rungs": [[_v("kb_around_world", "tour de taille",
                       "Passe la kettlebell d'une main a l'autre autour de "
-                      "la taille, bassin immobile, ventre gaine.",
+                      "la taille, bassin immobile, ventre gaine. Change de "
+                      "sens a mi-temps.",
                       ("CORE", ""), loaded=True)]],
     },
+    # No longer in the circuit (one waist tour is enough); kept to name
+    # the sessions done with it.
     "kb_around_world_rev_sec": {
         "unit": "sec", "muscles": {"abs": 0.8, "shoulders": 0.6,
                                    "biceps": 0.3},
@@ -367,7 +372,14 @@ KETTLEBELL_SESSION = {
                       "Kettlebell contre la poitrine, descends cuisses "
                       "paralleles, coudes entre les genoux, talons au sol.",
                       ("SQUAT", "GOBLET_SQUAT"), dataset="0534",
-                      loaded=True)]],
+                      loaded=True)],
+                  [_v("pause_goblet_squat", "goblet squat pause 2 s",
+                      "Tiens 2 s en bas, buste droit, talons au sol, puis "
+                      "remonte.", ("SQUAT", "GOBLET_SQUAT"), loaded=True)],
+                  [_v("slow_goblet_squat", "goblet squat descente 3 s, pause 2 s",
+                      "Descends en 3 s, tiens 2 s en bas sans te relacher, "
+                      "puis remonte fort par les talons.",
+                      ("SQUAT", "GOBLET_SQUAT"), loaded=True)]],
     },
     "kb_upright_row_sec": {
         "unit": "sec", "muscles": {"shoulders": 1.0, "back": 0.6,
@@ -376,7 +388,16 @@ KETTLEBELL_SESSION = {
                       "Deux mains sur la poignee, monte la kettlebell le "
                       "long du corps jusqu'a la poitrine, coudes plus hauts "
                       "que les poignets.", ("SHRUG", "UPRIGHT_ROW"),
-                      loaded=True)]],
+                      loaded=True)],
+                  [_v("kb_slow_upright_row", "tirage menton descente 3 s",
+                      "Monte jusqu'a la poitrine, coudes plus hauts que les "
+                      "poignets, et redescends en 3 s.",
+                      ("SHRUG", "UPRIGHT_ROW"), loaded=True)],
+                  [_v("kb_tempo_upright_row", "tirage menton montee et descente 3 s",
+                      "3 s pour monter jusqu'a la poitrine, 3 s pour "
+                      "redescendre, sans elan. Si ca pince dans l'epaule, "
+                      "monte moins haut.",
+                      ("SHRUG", "UPRIGHT_ROW"), loaded=True)]],
     },
     "kb_curl_sec": {
         "unit": "sec", "muscles": {"biceps": 1.0, "shoulders": 0.2},
@@ -384,21 +405,44 @@ KETTLEBELL_SESSION = {
                       "Mains sur les cotes de la poignee, coudes colles au "
                       "corps, monte vers la poitrine et redescends "
                       "lentement.", ("CURL", "KETTLEBELL_BICEPS_CURL"),
-                      loaded=True)]],
+                      loaded=True)],
+                  [_v("kb_slow_curl", "curl kettlebell descente 3 s",
+                      "Coudes colles au corps : monte vers la poitrine, puis "
+                      "redescends en 3 s, jusqu'aux bras tendus.",
+                      ("CURL", "KETTLEBELL_BICEPS_CURL"), loaded=True)],
+                  [_v("kb_pause_curl", "curl kettlebell descente 3 s, pause 2 s",
+                      "Redescends en 3 s et arrete-toi 2 s a mi-hauteur, "
+                      "avant-bras a l'horizontale, coudes colles au corps.",
+                      ("CURL", "KETTLEBELL_BICEPS_CURL"), loaded=True)]],
     },
     # The back and the hinge circuit A lacked, so that it can be the
     # only kettlebell circuit: a one-arm row (the only pull left once
     # the upper-body day went) and the deadlift.
     "kb_deadlift_sec": {
+        # On one leg: with a light bell, two legs lift it without
+        # noticing. A full work time for each leg (ONE_SIDED).
         "unit": "sec", "muscles": {"hamstrings": 1.0, "glutes": 1.0,
-                                   "lower_back": 0.8, "back": 0.4,
-                                   "quads": 0.3},
-        "rungs": [[_v("kb_deadlift", "souleve de terre",
-                      "Pieds largeur de hanches, kettlebell entre les "
-                      "pieds : pousse les fesses en arriere, dos plat, "
-                      "attrape la poignee et redresse-toi en serrant les "
-                      "fessiers ; redescends le dos toujours droit.",
-                      ("DEADLIFT", "KETTLEBELL_DEADLIFT"), loaded=True)]],
+                                   "lower_back": 0.5, "abs": 0.3},
+        "rungs": [[_v("kb_supported_single_leg_deadlift",
+                      "souleve de terre sur une jambe avec appui",
+                      "Kettlebell dans la main opposée à la jambe d'appui, "
+                      "l'autre main sur un mur. Genou un peu plié, penche le "
+                      "buste en reculant l'autre jambe tendue, dos plat, la "
+                      "cloche descend le long du tibia ; remonte en serrant la "
+                      "fesse. Change de jambe à mi-temps.",
+                      ("DEADLIFT", "SINGLE_LEG_ROMANIAN_DEADLIFT_WITH_DUMBBELL"),
+                      loaded=True)],
+                  [_v("kb_single_leg_deadlift", "souleve de terre sur une jambe",
+                      "Le même sans appui : bassin face au sol, la cloche "
+                      "reste près de la jambe. Change de jambe à mi-temps.",
+                      ("DEADLIFT", "SINGLE_LEG_ROMANIAN_DEADLIFT_WITH_DUMBBELL"),
+                      loaded=True)],
+                  [_v("kb_pause_single_leg_deadlift",
+                      "souleve de terre sur une jambe pause 2 s",
+                      "Tiens 2 s en bas, buste à l'horizontale, sans tourner "
+                      "le bassin, puis remonte. Change de jambe à mi-temps.",
+                      ("DEADLIFT", "SINGLE_LEG_ROMANIAN_DEADLIFT_WITH_DUMBBELL"),
+                      loaded=True)]],
     },
     "kb_row_sec": {
         "unit": "sec", "muscles": {"back": 1.0, "biceps": 0.5,
@@ -407,6 +451,15 @@ KETTLEBELL_SESSION = {
                       "Penche en avant, dos plat, main libre en appui sur "
                       "la cuisse ou une chaise : tire la kettlebell vers "
                       "la hanche, coude pres du corps ; change de bras a "
+                      "mi-temps.", ("ROW", "KETTLEBELL_ROW"), loaded=True)],
+                  [_v("kb_pause_one_arm_row", "rowing, 1 bras, pause 2 s",
+                      "Tiens 2 s en haut, l'omoplate serree, puis redescends "
+                      "bras tendu ; change de bras a mi-temps.",
+                      ("ROW", "KETTLEBELL_ROW"), loaded=True)],
+                  [_v("kb_slow_one_arm_row",
+                      "rowing, 1 bras, pause 2 s, descente 3 s",
+                      "Tiens 2 s en haut, l'omoplate serree, puis redescends "
+                      "en 3 s sans tourner le buste ; change de bras a "
                       "mi-temps.", ("ROW", "KETTLEBELL_ROW"), loaded=True)]],
     },
     # Circuit A had no chest at all: with the kettlebell standing in
@@ -422,7 +475,16 @@ KETTLEBELL_SESSION = {
                       "pousse vers le plafond sans relacher la pression, "
                       "redescends jusqu'a la poitrine.",
                       ("BENCH_PRESS", "KETTLEBELL_CHEST_PRESS"),
-                      loaded=True)]],
+                      loaded=True)],
+                  [_v("kb_slow_squeeze_press", "squeeze press descente 3 s",
+                      "Serre fort la kettlebell entre les paumes, pousse vers "
+                      "le plafond, redescends en 3 s sans relacher.",
+                      ("BENCH_PRESS", "KETTLEBELL_CHEST_PRESS"), loaded=True)],
+                  [_v("kb_pause_squeeze_press",
+                      "squeeze press descente 3 s, pause 2 s",
+                      "Redescends en 3 s et tiens 2 s juste au-dessus de la "
+                      "poitrine, en serrant toujours, puis pousse.",
+                      ("BENCH_PRESS", "KETTLEBELL_CHEST_PRESS"), loaded=True)]],
     },
 }
 # The second kettlebell circuit (training.KETTLEBELL_CIRCUITS "B"),
@@ -457,6 +519,18 @@ KETTLEBELL_SESSION_B = {
                       "Debout, ventre gaine, kettlebell tenue par les "
                       "cornes derriere la tete, coudes vers le plafond : "
                       "tends les bras, seuls les avant-bras bougent.",
+                      ("TRICEPS_EXTENSION",
+                       "OVERHEAD_DUMBBELL_TRICEPS_EXTENSION"), loaded=True)],
+                  [_v("kb_slow_overhead_ext", "extension triceps au-dessus de "
+                      "la tete, descente 3 s",
+                      "Coudes vers le plafond et pres de la tete : tends les "
+                      "bras, puis laisse descendre derriere la tete en 3 s.",
+                      ("TRICEPS_EXTENSION",
+                       "OVERHEAD_DUMBBELL_TRICEPS_EXTENSION"), loaded=True)],
+                  [_v("kb_pause_overhead_ext", "extension triceps au-dessus de "
+                      "la tete, descente 3 s, pause 2 s",
+                      "Descends derriere la tete en 3 s, tiens 2 s en bas "
+                      "sans bouger les coudes, puis tends les bras.",
                       ("TRICEPS_EXTENSION",
                        "OVERHEAD_DUMBBELL_TRICEPS_EXTENSION"), loaded=True)]],
     },
@@ -494,6 +568,40 @@ KETTLEBELL_SESSION_B = {
 LADDERS.update(KETTLEBELL_SESSION)
 LADDERS.update(KETTLEBELL_SESSION_B)
 
+# Moves done one side after the other. In a timed place of the
+# kettlebell circuits they get a full work time per side: sharing one
+# left each arm about ten seconds of rowing a tour.
+ONE_SIDED = {
+    "kb_one_arm_row", "kb_pause_one_arm_row", "kb_slow_one_arm_row",
+    "one_arm_row", "kb_hammer_curl",
+    "kb_supported_single_leg_deadlift", "kb_single_leg_deadlift",
+    "kb_pause_single_leg_deadlift",
+    "kb_supported_split_squat", "goblet_split_squat", "pause_goblet_split_squat",
+    "kb_floor_press", "kneeling_press", "standing_press",
+}
+
+
+def is_one_sided(slot: str, key: str) -> bool:
+    """Whether this move, in this place, takes a work time per side (its
+    amount is then both sides together)."""
+    return key in ONE_SIDED and (
+        slot in KETTLEBELL_SESSION or slot in KETTLEBELL_SESSION_B)
+
+
+def put_move(values: dict, slot: str, variant: dict) -> dict:
+    """``values`` with ``variant`` in ``slot``: the amount and the length
+    follow when a move done one side after the other (two work times)
+    takes the place of one that is not, or the other way round."""
+    was = bool(((values.get("variants") or {}).get(slot) or {}).get("sides"))
+    now = bool(variant.get("sides"))
+    out = {**values, "variants": {**(values.get("variants") or {}), slot: variant}}
+    if was != now and slot.endswith("_sec") and slot in values:
+        out[slot] = values[slot] * 2 if now else values[slot] // 2
+        if "duration_min" in out:
+            out["duration_min"] = max(1, round(out["duration_min"] + (
+                values.get("rounds") or 1) * (out[slot] - values[slot]) / 60))
+    return out
+
 # How to do each move of the kettlebell circuit, in full: the position,
 # the movement, the breathing and the mistake to avoid. The one-line
 # cues above were too short to learn a move from (shown on Today and on
@@ -510,8 +618,8 @@ DETAILED_CUES = {
         "Debout, pieds largeur de hanches, genoux souples, ventre serré. "
         "Passe la kettlebell de la main droite à la main gauche devant toi, "
         "puis de la gauche à la droite derrière le dos : elle tourne autour "
-        "de la taille dans le sens des aiguilles d'une montre. Le bassin ne "
-        "bouge pas, ce sont les abdos qui le tiennent. Respire normalement."),
+        "de la taille. Change de sens à mi-temps. Le bassin ne bouge pas, ce "
+        "sont les abdos qui le tiennent. Respire normalement."),
     "kb_around_world_rev": (
         "Le même tour de taille dans l'autre sens : de la main gauche à la "
         "main droite devant toi, puis de la droite à la gauche derrière le "
@@ -799,6 +907,18 @@ LOW_CEILING = {
         "kb_lying_ext", "extension triceps allonge", _LOW_TRICEPS_CUE,
         ("TRICEPS_EXTENSION", "DUMBBELL_LYING_TRICEPS_EXTENSION"),
         {"triceps": 1.0, "shoulders": 0.2}, loaded=True),
+    "kb_slow_overhead_ext": _v(
+        "kb_slow_lying_ext", "extension triceps allonge descente 3 s",
+        "La même extension allongée : descends la kettlebell derrière la tête en "
+        "3 s, seuls les coudes plient, puis tends les bras.",
+        ("TRICEPS_EXTENSION", "DUMBBELL_LYING_TRICEPS_EXTENSION"),
+        {"triceps": 1.0, "shoulders": 0.2}, loaded=True),
+    "kb_pause_overhead_ext": _v(
+        "kb_pause_lying_ext", "extension triceps allonge descente 3 s, pause 2 s",
+        "Descends en 3 s, tiens 2 s en bas sans poser la kettlebell, coudes "
+        "serrés, puis tends les bras.",
+        ("TRICEPS_EXTENSION", "DUMBBELL_LYING_TRICEPS_EXTENSION"),
+        {"triceps": 1.0, "shoulders": 0.2}, loaded=True),
 }
 # Same move, a lower end point.
 LOW_CEILING_CUES = {
@@ -960,6 +1080,12 @@ EXTRA_ALTERNATIVES = {
            "Les épaules restent de face, ne te laisse pas tourner.",
            ("HIP_SWING", "SINGLE_ARM_KETTLEBELL_SWING"), _SWING_MUSCLES, loaded=True),
     ],
+    "kb_deadlift_sec": [
+        _v("kb_deadlift", "souleve de terre", DETAILED_CUES["kb_deadlift"],
+           ("DEADLIFT", "KETTLEBELL_DEADLIFT"),
+           {"hamstrings": 1.0, "glutes": 1.0, "lower_back": 0.8, "back": 0.4,
+            "quads": 0.3}, loaded=True),
+    ],
 }
 # One "around the world" is enough as a warm-up. In the other place,
 # the woodchop (a real trunk rotation) or the classic swing, front to
@@ -1056,7 +1182,8 @@ def variant_by_key(slot: str, key: str, equipment: Optional[dict] = None) -> Opt
             return None
         return {"key": entry["key"], "name": entry["name"], "cue": entry["cue"],
                 "garmin": entry["garmin"], "muscles": entry["muscles"] or lad["muscles"],
-                "swapped": True}
+                "swapped": True,
+                **({"sides": True} if is_one_sided(slot, key) else {})}
     for variant in alternatives(slot, equipment):
         if variant["key"] == key:
             name = variant["name"]
@@ -1066,7 +1193,8 @@ def variant_by_key(slot: str, key: str, equipment: Optional[dict] = None) -> Opt
                 name = f"{name} ({bell:g} kg)"
             return {"key": variant["key"], "name": name, "cue": variant["cue"],
                     "garmin": list(variant["garmin"]),
-                    "muscles": variant["muscles"] or lad["muscles"], "swapped": True}
+                    "muscles": variant["muscles"] or lad["muscles"], "swapped": True,
+                    **({"sides": True} if is_one_sided(slot, key) else {})}
     return None
 
 
@@ -1121,6 +1249,7 @@ def session_variants(
             "cue": variant["cue"], "garmin": list(variant["garmin"]),
             "muscles": variant["muscles"],
             **({"per": variant["per"]} if variant["per"] else {}),
+            **({"sides": True} if is_one_sided(slot, variant["key"]) else {}),
             **({"next": following} if following else {}),
             **({"range": list(lad["range"])} if "range" in lad else {}),
         }
@@ -1268,7 +1397,19 @@ if __name__ == "__main__":
     _upper = _training.session_values("upper_body", 9, 30, "2026-11-18", low)
     assert _upper["variants"]["dips"]["name"] == "pompes piquees pieds sureleves", _upper
     _kb = _training.session_values("kettlebell", 5, 30, "2026-11-18", low)
-    assert _kb["variants"]["kb_triceps_ext_sec"]["name"] == "extension triceps allonge (8 kg)"
+    assert _kb["variants"]["kb_triceps_ext_sec"]["name"] == (
+        "extension triceps allonge descente 3 s (8 kg)")
+    # One side after the other: a full work time each, told by the
+    # variant; a move put there or taken away takes its time with it.
+    _row = _kb["variants"]["kb_row_sec"]
+    assert _row["sides"] and _kb["kb_row_sec"] == 2 * _kb["kb_curl_sec"], _kb
+    assert not is_one_sided("superman", "one_arm_row")  # counted in reps there
+    _both = put_move(_kb, "kb_row_sec", {"key": "two_arm_row", "name": "x"})
+    assert _both["kb_row_sec"] == _kb["kb_curl_sec"], _both
+    assert _both["duration_min"] < _kb["duration_min"], _both
+    assert put_move(_both, "kb_row_sec", _row)["kb_row_sec"] == _kb["kb_row_sec"]
+    # The two-leg deadlift stays one tap away.
+    assert "kb_deadlift" in {v["key"] for v in alternatives("kb_deadlift_sec", low)}
     assert "yeux" in variant_for("kb_woodchop_sec", 5, None, low)["cue"]
     # Without the setting, nothing changes.
     assert variant_for("dips", 9, None, {"kettlebell_kg": 8})["key"] == "standing_press"
